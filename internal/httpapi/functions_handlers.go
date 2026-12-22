@@ -1,271 +1,61 @@
 package httpapi
 
 import (
-	"context"
-	"crypto/md5"
-	"crypto/sha256"
-	"crypto/sha512"
-	"encoding/hex"
+	_ "embed"
 	"encoding/json"
-	"hash"
-	"io"
+	"fmt"
 	"net/http"
-	"net/url"
-	"os"
-	"strconv"
 
-	"hiromuraki.dev/content-service/media/internal/media"
+	"hiromuraki.dev/media-service/i18n"
 )
 
-// openSourceForFunction downloads the query's src into a temporary file. The
-// caller must call cleanup when ok is true.
-func (s *Server) openSourceForFunction(w http.ResponseWriter, r *http.Request) (source, path string, ctx context.Context, cleanup func(), ok bool) {
-	q, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		writeProblem(w, r, http.StatusBadRequest, "error.request.query_malformed")
-		return "", "", nil, nil, false
-	}
-	source, err = sourceFromQuery(q)
-	if err != nil {
-		s.writeError(w, r, err)
-		return "", "", nil, nil, false
-	}
+// functionsJSON is the discovery catalog stored as an embedded JSON resource.
+//
+//go:embed functions.json
+var functionsJSON []byte
 
-	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.RequestTimeout)
-	path, _, err = s.fetcher.Download(ctx, source)
+func (s *Server) handleFunctions(w http.ResponseWriter, r *http.Request) {
+	body, err := localizedFunctions(i18n.Negotiate(r.Header.Get("Accept-Language")))
 	if err != nil {
-		cancel()
-		s.writeError(w, r, err)
-		return "", "", nil, nil, false
-	}
-	cleanup = func() {
-		cancel()
-		s.removeTempSource(path)
-	}
-	return source, path, ctx, cleanup, true
-}
-
-func writeJSONResult(w http.ResponseWriter, value any) error {
-	body, err := json.Marshal(value)
-	if err != nil {
-		return err
+		s.logger.Error("localize function catalog", "error", err)
+		writeProblem(w, r, http.StatusInternalServerError, "error.internal")
+		return
 	}
 	writeJSONResponse(w, body)
-	return nil
 }
 
-func writeBinaryResponse(w http.ResponseWriter, contentType string, body []byte) {
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(body)
-}
+// localizedFunctions resolves the human-readable descriptions in the embedded
+// catalog. Names, paths, inputs and output types stay defined in functions.json.
+func localizedFunctions(lang i18n.Language) ([]byte, error) {
+	var doc struct {
+		Functions []map[string]any `json:"functions"`
+	}
+	if err := json.Unmarshal(functionsJSON, &doc); err != nil {
+		return nil, fmt.Errorf("decode embedded functions.json: %w", err)
+	}
 
-func (s *Server) handleImageEXIF(w http.ResponseWriter, r *http.Request) {
-	source, path, ctx, cleanup, ok := s.openSourceForFunction(w, r)
-	if !ok {
-		return
-	}
-	defer cleanup()
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		s.writeError(w, r, media.ErrUnavailable)
-		return
-	}
-	if err := ctx.Err(); err != nil {
-		s.writeError(w, r, err)
-		return
-	}
-	exif, err := media.ImageEXIF(data)
-	if err != nil {
-		s.writeError(w, r, err)
-		return
-	}
-	if err := ctx.Err(); err != nil {
-		s.writeError(w, r, err)
-		return
-	}
-	if err := writeJSONResult(w, map[string]any{"src": source, "exif": exif}); err != nil {
-		s.writeError(w, r, err)
-	}
-}
-
-func (s *Server) handleImageDimensions(w http.ResponseWriter, r *http.Request) {
-	source, path, ctx, cleanup, ok := s.openSourceForFunction(w, r)
-	if !ok {
-		return
-	}
-	defer cleanup()
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		s.writeError(w, r, media.ErrUnavailable)
-		return
-	}
-	if err := ctx.Err(); err != nil {
-		s.writeError(w, r, err)
-		return
-	}
-	width, height, err := media.ImageDimensions(data)
-	if err != nil {
-		s.writeError(w, r, err)
-		return
-	}
-	if err := ctx.Err(); err != nil {
-		s.writeError(w, r, err)
-		return
-	}
-	if err := writeJSONResult(w, map[string]any{
-		"src": source, "width": width, "height": height,
-	}); err != nil {
-		s.writeError(w, r, err)
-	}
-}
-
-func (s *Server) handleVideoDimensions(w http.ResponseWriter, r *http.Request) {
-	source, path, ctx, cleanup, ok := s.openSourceForFunction(w, r)
-	if !ok {
-		return
-	}
-	defer cleanup()
-
-	info, err := s.tools.VideoInfo(ctx, path)
-	if err != nil {
-		s.writeError(w, r, err)
-		return
-	}
-	if err := writeJSONResult(w, map[string]any{
-		"src": source, "width": info.Width, "height": info.Height,
-	}); err != nil {
-		s.writeError(w, r, err)
-	}
-}
-
-func (s *Server) handleVideoDuration(w http.ResponseWriter, r *http.Request) {
-	source, path, ctx, cleanup, ok := s.openSourceForFunction(w, r)
-	if !ok {
-		return
-	}
-	defer cleanup()
-
-	info, err := s.tools.VideoInfo(ctx, path)
-	if err != nil {
-		s.writeError(w, r, err)
-		return
-	}
-	if info.DurationSeconds <= 0 {
-		s.writeError(w, r, media.ErrUnprocessable)
-		return
-	}
-	if err := writeJSONResult(w, map[string]any{"src": source, "duration": info.DurationSeconds}); err != nil {
-		s.writeError(w, r, err)
-	}
-}
-
-func (s *Server) handleVideoFrameRate(w http.ResponseWriter, r *http.Request) {
-	source, path, ctx, cleanup, ok := s.openSourceForFunction(w, r)
-	if !ok {
-		return
-	}
-	defer cleanup()
-
-	info, err := s.tools.VideoInfo(ctx, path)
-	if err != nil {
-		s.writeError(w, r, err)
-		return
-	}
-	if info.AverageFrameRate <= 0 {
-		s.writeError(w, r, media.ErrUnprocessable)
-		return
-	}
-	if err := writeJSONResult(w, map[string]any{"src": source, "framerate": info.AverageFrameRate}); err != nil {
-		s.writeError(w, r, err)
-	}
-}
-
-func (s *Server) handleVideoFrame(w http.ResponseWriter, r *http.Request) {
-	at, err := media.ParseTimePoint(r.PathValue("x"))
-	if err != nil {
-		s.writeError(w, r, err)
-		return
-	}
-	_, path, ctx, cleanup, ok := s.openSourceForFunction(w, r)
-	if !ok {
-		return
-	}
-	defer cleanup()
-
-	frame, err := s.tools.VideoFrame(ctx, path, at)
-	if err != nil {
-		s.writeError(w, r, err)
-		return
-	}
-	writeBinaryResponse(w, "image/png", frame)
-}
-
-func (s *Server) handleVideoPoster(w http.ResponseWriter, r *http.Request) {
-	_, path, ctx, cleanup, ok := s.openSourceForFunction(w, r)
-	if !ok {
-		return
-	}
-	defer cleanup()
-
-	poster, err := s.tools.VideoPoster(ctx, path)
-	if err != nil {
-		s.writeError(w, r, err)
-		return
-	}
-	contentType := media.Sniff(poster)
-	if contentType == "" {
-		contentType = media.DefaultContentType
-	}
-	writeBinaryResponse(w, contentType, poster)
-}
-
-func (s *Server) handleFileSHA256(w http.ResponseWriter, r *http.Request) {
-	s.handleFileDigest(w, r, "sha256", sha256.New)
-}
-
-func (s *Server) handleFileSHA512(w http.ResponseWriter, r *http.Request) {
-	s.handleFileDigest(w, r, "sha512", sha512.New)
-}
-
-func (s *Server) handleFileMD5(w http.ResponseWriter, r *http.Request) {
-	s.handleFileDigest(w, r, "md5", md5.New)
-}
-
-func (s *Server) handleFileDigest(w http.ResponseWriter, r *http.Request, field string, newHash func() hash.Hash) {
-	source, path, ctx, cleanup, ok := s.openSourceForFunction(w, r)
-	if !ok {
-		return
-	}
-	defer cleanup()
-
-	file, err := os.Open(path)
-	if err != nil {
-		s.writeError(w, r, media.ErrUnavailable)
-		return
-	}
-	defer func() { _ = file.Close() }()
-
-	digest := newHash()
-	if _, err := io.Copy(digest, file); err != nil {
-		if ctx.Err() != nil {
-			s.writeError(w, r, ctx.Err())
-			return
+	for _, function := range doc.Functions {
+		descriptionKey, ok := function["descriptionKey"].(string)
+		if !ok {
+			return nil, fmt.Errorf("function %v has no descriptionKey", function["name"])
 		}
-		s.writeError(w, r, media.ErrUnavailable)
-		return
+		delete(function, "descriptionKey")
+		function["description"] = i18n.T(lang, descriptionKey)
+
+		inputs, _ := function["input"].(map[string]any)
+		for _, raw := range inputs {
+			input, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			key, ok := input["descriptionKey"].(string)
+			if !ok {
+				continue
+			}
+			delete(input, "descriptionKey")
+			input["description"] = i18n.T(lang, key)
+		}
 	}
-	if err := ctx.Err(); err != nil {
-		s.writeError(w, r, err)
-		return
-	}
-	if err := writeJSONResult(w, map[string]string{
-		"src": source, field: hex.EncodeToString(digest.Sum(nil)),
-	}); err != nil {
-		s.writeError(w, r, err)
-	}
+
+	return json.Marshal(doc)
 }

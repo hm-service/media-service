@@ -32,20 +32,40 @@ func exifTags(data []byte) (tags []exif.ExifTag, ok bool) {
 
 // Orientation reads the EXIF orientation (1..8) from the image metadata. It
 // returns 1 when orientation is absent, invalid, or cannot be parsed.
-func Orientation(data []byte) int {
-	tags, ok := exifTags(data)
-	if !ok {
+func Orientation(data []byte) (orientation int) {
+	// Unlike GetFlatExifData, Visit does not format every value or retain
+	// raw copies of unrelated tags. Only materialize the orientation.
+	defer func() {
+		if recover() != nil {
+			orientation = 1
+		}
+	}()
+	raw, err := exif.SearchAndExtractExif(data)
+	if err != nil {
 		return 1
 	}
-	for _, tag := range tags {
-		if tag.TagName != "Orientation" {
-			continue
-		}
-		if value, ok := exifUint(tag.Value); ok && value >= 1 && value <= 8 {
-			return int(value)
-		}
+	mapping, err := exifcommon.NewIfdMappingWithStandard()
+	if err != nil {
+		return 1
 	}
-	return 1
+	visit := func(entry *exif.IfdTagEntry) error {
+		if orientation != 0 || entry.TagName() != "Orientation" {
+			return nil
+		}
+		value, err := entry.Value()
+		if err != nil {
+			return err
+		}
+		if n, ok := exifUint(value); ok && n >= 1 && n <= 8 {
+			orientation = int(n)
+		}
+		return nil
+	}
+	_, _, err = exif.Visit(exifcommon.IfdStandardIfdIdentity, mapping, exif.NewTagIndex(), raw, visit, nil)
+	if err != nil || orientation == 0 {
+		return 1
+	}
+	return orientation
 }
 
 // ImageEXIF returns the image's EXIF tags as a dictionary keyed by standard tag
@@ -120,26 +140,10 @@ func exifValue(tag exif.ExifTag) any {
 			return exifSlice(value)
 		}
 	case []exifcommon.Rational:
-		if out, ok := exifRationals(value); ok {
-			return out
-		}
+		return exifRationals(value, tag.Formatted, func(r exifcommon.Rational) (uint32, uint32) { return r.Numerator, r.Denominator })
 	case []exifcommon.SignedRational:
-		if out, ok := exifSignedRationals(value); ok {
-			return out
-		}
-	case uint16:
-		return value
-	case uint32:
-		return value
-	case uint64:
-		return value
-	case int8:
-		return value
-	case int16:
-		return value
-	case int32:
-		return value
-	case int64:
+		return exifRationals(value, tag.Formatted, func(r exifcommon.SignedRational) (int32, int32) { return r.Numerator, r.Denominator })
+	case uint16, uint32, uint64, int8, int16, int32, int64:
 		return value
 	case float32:
 		if exifFinite(float64(value)) {
@@ -160,32 +164,16 @@ func exifSlice[T any](values []T) any {
 	return values
 }
 
-func exifRationals(values []exifcommon.Rational) (any, bool) {
+func exifRationals[T any, N int32 | uint32](values []T, fallback string, parts func(T) (N, N)) any {
 	out := make([]float64, len(values))
-	for i, value := range values {
-		if value.Denominator == 0 {
-			return nil, false
+	for i, v := range values {
+		n, d := parts(v)
+		if d == 0 {
+			return fallback
 		}
-		out[i] = float64(value.Numerator) / float64(value.Denominator)
+		out[i] = float64(n) / float64(d)
 	}
-	if len(out) == 1 {
-		return out[0], true
-	}
-	return out, true
-}
-
-func exifSignedRationals(values []exifcommon.SignedRational) (any, bool) {
-	out := make([]float64, len(values))
-	for i, value := range values {
-		if value.Denominator == 0 {
-			return nil, false
-		}
-		out[i] = float64(value.Numerator) / float64(value.Denominator)
-	}
-	if len(out) == 1 {
-		return out[0], true
-	}
-	return out, true
+	return exifSlice(out)
 }
 
 func exifUint(value any) (uint64, bool) {

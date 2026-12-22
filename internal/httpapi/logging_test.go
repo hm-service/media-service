@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"hiromuraki.dev/content-service/media/internal/logging"
+	"hiromuraki.dev/media-service/internal/logging"
 )
 
 type mediaAccessLog struct {

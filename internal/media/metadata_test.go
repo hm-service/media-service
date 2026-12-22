@@ -7,12 +7,13 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-func readMediaFixture(t *testing.T, parts ...string) []byte {
+func readMediaFixture(t *testing.T, name string) []byte {
 	t.Helper()
-	path := filepath.Join(append([]string{"..", "..", "..", "data_test"}, parts...)...)
+	path := filepath.Join("..", "..", "..", "data_media_samples", "图像", strings.TrimSuffix(name, filepath.Ext(name)), "_"+filepath.Ext(name))
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Skipf("fixture unavailable: %v", err)
@@ -33,7 +34,7 @@ func TestImageDimensionsAppliesOrientation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			width, height, err := ImageDimensions(readMediaFixture(t, "image", tc.name))
+			width, height, err := ImageDimensions(readMediaFixture(t, tc.name))
 			if err != nil {
 				t.Fatalf("ImageDimensions: %v", err)
 			}
@@ -45,7 +46,7 @@ func TestImageDimensionsAppliesOrientation(t *testing.T) {
 }
 
 func TestImageDimensionsDoesNotApplyDecodePixelLimit(t *testing.T) {
-	width, height, err := ImageDimensions(readMediaFixture(t, "image", "04-jpg-8000x6000-exif685.jpg"))
+	width, height, err := ImageDimensions(readMediaFixture(t, "04-jpg-8000x6000-exif685.jpg"))
 	if err != nil {
 		t.Fatalf("ImageDimensions: %v", err)
 	}
@@ -69,14 +70,14 @@ func TestOrientationFromFixtureEXIF(t *testing.T) {
 		"18-rot-jpg-1920x1080-orient3.jpg": 3,
 	}
 	for name, want := range cases {
-		if got := Orientation(readMediaFixture(t, "image", name)); got != want {
+		if got := Orientation(readMediaFixture(t, name)); got != want {
 			t.Errorf("%s orientation = %d, want %d", name, got, want)
 		}
 	}
 }
 
 func TestImageEXIFReturnsTagDictionary(t *testing.T) {
-	exif, err := ImageEXIF(readMediaFixture(t, "image", "03-jpg-4000x2250-exif685.jpg"))
+	exif, err := ImageEXIF(readMediaFixture(t, "03-jpg-4000x2250-exif685.jpg"))
 	if err != nil {
 		t.Fatalf("ImageEXIF: %v", err)
 	}

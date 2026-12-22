@@ -153,37 +153,51 @@ func extractVideoFrame(ctx context.Context, ffmpegPath, ffprobePath, videoPath s
 
 func extractVideoFrameAt(ctx context.Context, ffmpegPath, videoPath string, info probeInfo, positionSeconds float64) ([]byte, error) {
 	dw, dh := info.displaySize()
-	if int64(dw)*int64(dh) > MaxPixels {
+	if dw <= 0 || dh <= 0 || dw > MaxPixels/dh {
 		return nil, ErrUnprocessable
 	}
 
-	args := []string{
-		"-nostdin", "-hide_banner", "-loglevel", "error",
-		"-threads", "1",
+	// Keep normal seeks fast. Accurate input seeking discards every frame
+	// before the target, including a final frame still on screen at the target.
+	frame, err := readFrame(ctx, ffmpegPath, videoPath, info, positionSeconds, false)
+	if err == nil && len(frame) == 0 && positionSeconds > 0 {
+		frame, err = readFrame(ctx, ffmpegPath, videoPath, info, positionSeconds, true)
 	}
-	if positionSeconds > 0 {
-		args = append(args, "-ss", formatSeconds(positionSeconds))
+	if err == nil && len(frame) == 0 {
+		return nil, ErrUnprocessable
 	}
-	args = append(args, "-i", videoPath)
+	return frame, err
+}
+
+func readFrame(ctx context.Context, ffmpegPath, videoPath string, info probeInfo, at float64, retry bool) ([]byte, error) {
+	args := []string{"-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "1"}
+	var filters []string
+	if retry {
+		// Seek to a keyframe before the whole second. Sample just one tick
+		// on a millisecond time base; fps stops at video EOF, not audio EOF.
+		whole, fraction := math.Modf(at)
+		args = append(args, "-ss", formatSeconds(whole), "-noaccurate_seek")
+		filters = append(filters, "fps=1000:start_time="+formatSeconds(fraction)+":round=up")
+	} else if at > 0 {
+		args = append(args, "-ss", formatSeconds(at))
+	}
+	args = append(args, "-i", videoPath, "-map", "0:V:0")
 	if info.SampleAspectRatio != 1 {
-		args = append(args, "-vf", "scale=trunc(iw*sar/2)*2:ih,setsar=1")
+		w, h := info.displaySize()
+		filters = append(filters, "scale="+strconv.Itoa(w)+"x"+strconv.Itoa(h), "setsar=1")
 	}
-	args = append(args, "-map", "0:v:0", "-frames:v", "1", "-an", "-sn", "-dn", "-f", "image2pipe", "-c:v", "png", "pipe:1")
-
-	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, ffmpegPath, args...)
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, ctxErr
-		}
+	if len(filters) != 0 {
+		args = append(args, "-vf", strings.Join(filters, ","))
+	}
+	args = append(args, "-frames:v", "1", "-fps_mode", "passthrough", "-f", "image2pipe", "-c:v", "png", "pipe:1")
+	frame, err := exec.CommandContext(ctx, ffmpegPath, args...).Output()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil {
 		return nil, ErrUnprocessable
 	}
-	if stdout.Len() == 0 {
-		return nil, ErrUnprocessable
-	}
-	return stdout.Bytes(), nil
+	return frame, nil
 }
 
 func videoInfoFromProbe(info probeInfo) VideoInfo {
@@ -313,28 +327,25 @@ func probePosterStream(ctx context.Context, ffprobePath, videoPath string) (post
 	return posterStream{}, false, nil
 }
 
-func extractPoster(ctx context.Context, ffmpegPath, videoPath string, index int) ([]byte, error) {
-	args := []string{
-		"-nostdin", "-hide_banner", "-loglevel", "error",
-		"-i", videoPath,
-		"-map", "0:" + strconv.Itoa(index),
-		"-frames:v", "1", "-c", "copy",
-		"-f", "image2pipe", "pipe:1",
+func extractPoster(ctx context.Context, ffmpegPath, videoPath string, stream posterStream) ([]byte, error) {
+	args := []string{"-nostdin", "-hide_banner", "-loglevel", "error"}
+	index := strconv.Itoa(stream.Index)
+	if stream.CodecType == "attachment" {
+		// Matroska attachments are codec extradata, not video packets.
+		args = append(args, "-dump_attachment:"+index, "pipe:1",
+			"-i", videoPath, "-frames:v", "0", "-f", "null", "-")
+	} else {
+		args = append(args, "-i", videoPath, "-map", "0:"+index,
+			"-frames:v", "1", "-c", "copy", "-f", "image2pipe", "pipe:1")
 	}
-	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, ffmpegPath, args...)
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, ctxErr
-		}
+	poster, err := exec.CommandContext(ctx, ffmpegPath, args...).Output()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil || len(poster) == 0 {
 		return nil, ErrUnprocessable
 	}
-	if stdout.Len() == 0 {
-		return nil, ErrUnprocessable
-	}
-	return stdout.Bytes(), nil
+	return poster, nil
 }
 
 // VideoPoster returns the video's embedded cover image without re-encoding it.
@@ -361,5 +372,5 @@ func (t *Toolchain) VideoPoster(ctx context.Context, path string) ([]byte, error
 	if !ok {
 		return nil, ErrNoPoster
 	}
-	return extractPoster(ctx, t.ffmpegPath, path, stream.Index)
+	return extractPoster(ctx, t.ffmpegPath, path, stream)
 }

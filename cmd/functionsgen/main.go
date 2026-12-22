@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 
-	"hiromuraki.dev/content-service/media/internal/httpapi"
+	"hiromuraki.dev/media-service/internal/httpapi"
 )
 
 func main() {

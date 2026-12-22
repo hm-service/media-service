@@ -11,9 +11,9 @@ import (
 	"syscall"
 	"time"
 
-	"hiromuraki.dev/content-service/media/internal/config"
-	"hiromuraki.dev/content-service/media/internal/httpapi"
-	"hiromuraki.dev/content-service/media/internal/logging"
+	"hiromuraki.dev/media-service/internal/config"
+	"hiromuraki.dev/media-service/internal/httpapi"
+	"hiromuraki.dev/media-service/internal/logging"
 )
 
 const (

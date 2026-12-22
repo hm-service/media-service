@@ -55,7 +55,7 @@ func CreateThumbnail(data []byte, targetW, targetH, quality int) ([]byte, error)
 	}
 
 	if Sniff(data) == "image/gif" {
-		if out, ok, err := createAnimatedGIFThumbnail(data, w, h, targetW, targetH, quality); ok || err != nil {
+		if out, ok, err := createAnimatedGIFThumbnail(data, targetW, targetH, quality); ok || err != nil {
 			return out, err
 		}
 	}
@@ -85,6 +85,11 @@ func renderFrame(src image.Image, targetW, targetH int) *image.NRGBA {
 	// WebP stores straight-alpha RGB. Scaling into image.RGBA would leave the
 	// premultiplied RGB in place and darken semi-transparent pixels on encode.
 	dst := image.NewNRGBA(image.Rect(0, 0, targetW, targetH))
+	// An identity resize must not premultiply away RGB at alpha zero.
+	if src.Bounds().Size() == dst.Bounds().Size() {
+		stddraw.Draw(dst, dst.Bounds(), src, src.Bounds().Min, stddraw.Src)
+		return dst
+	}
 	xdraw.CatmullRom.Scale(dst, dst.Bounds(), src, src.Bounds(), xdraw.Src, nil)
 	return dst
 }
@@ -92,7 +97,7 @@ func renderFrame(src image.Image, targetW, targetH int) *image.NRGBA {
 // createAnimatedGIFThumbnail renders an animated GIF as an animated WebP,
 // keeping at most MaxAnimationFrames frames. The bool reports whether the GIF
 // actually had more than one frame.
-func createAnimatedGIFThumbnail(data []byte, srcW, srcH, targetW, targetH, quality int) ([]byte, bool, error) {
+func createAnimatedGIFThumbnail(data []byte, targetW, targetH, quality int) ([]byte, bool, error) {
 	end, frameCount, err := gifFrameLimit(data, MaxAnimationFrames)
 	if err != nil {
 		return nil, false, ErrUnprocessable
@@ -108,17 +113,8 @@ func createAnimatedGIFThumbnail(data []byte, srcW, srcH, targetW, targetH, quali
 	if err != nil {
 		return nil, false, ErrUnprocessable
 	}
-	limit := len(g.Image)
-
-	frames, delays := composeGIFFrames(g, srcW, srcH, limit)
-	crop := cropRect(srcW, srcH, targetW, targetH)
-	images := make([]image.Image, 0, limit)
-	for _, frame := range frames {
-		images = append(images, renderFrame(frame.SubImage(crop), targetW, targetH))
-	}
-
+	anim := composeGIFFrames(g, targetW, targetH)
 	var buf bytes.Buffer
-	anim := &webp.WEBP{Image: images, Delay: delays}
 	if err := webp.EncodeAll(&buf, anim, webp.Options{Quality: quality, Method: 4}); err != nil {
 		return nil, true, ErrUnprocessable
 	}
@@ -214,43 +210,35 @@ func skipGIFSubBlocks(data []byte, pos *int) error {
 	}
 }
 
-func composeGIFFrames(g *gif.GIF, srcW, srcH, limit int) ([]*image.NRGBA, []int) {
-	canvas := image.NewNRGBA(image.Rect(0, 0, srcW, srcH))
+// Scale each composited frame immediately. Only the canvas and a reusable
+// disposal backup need full resolution, regardless of the number of frames.
+func composeGIFFrames(g *gif.GIF, targetW, targetH int) *webp.WEBP {
+	w, h := g.Config.Width, g.Config.Height
+	canvas := image.NewNRGBA(image.Rect(0, 0, w, h))
+	crop := cropRect(w, h, targetW, targetH)
 	background := gifBackground(g)
 	fillNRGBA(canvas, canvas.Rect, background)
 	var restore *image.NRGBA
-	frames := make([]*image.NRGBA, 0, limit)
-	delays := make([]int, 0, limit)
-
-	for i := 0; i < limit; i++ {
-		if i > 0 {
-			switch g.Disposal[i-1] {
-			case gif.DisposalBackground:
-				fillNRGBA(canvas, g.Image[i-1].Bounds(), background)
-			case gif.DisposalPrevious:
-				if restore != nil {
-					copy(canvas.Pix, restore.Pix)
-				}
+	anim := &webp.WEBP{Image: make([]image.Image, len(g.Image)), Delay: make([]int, len(g.Image))}
+	for i, frame := range g.Image {
+		disposal := g.Disposal[i]
+		if disposal == gif.DisposalPrevious {
+			if restore == nil {
+				restore = image.NewNRGBA(canvas.Rect)
 			}
-		}
-		if g.Disposal[i] == gif.DisposalPrevious {
-			restore = image.NewNRGBA(canvas.Rect)
 			copy(restore.Pix, canvas.Pix)
 		}
-
-		frame := g.Image[i]
-		stddraw.Draw(canvas, frame.Bounds().Intersect(canvas.Rect), frame, frame.Bounds().Min, stddraw.Over)
-
-		snapshot := image.NewNRGBA(canvas.Rect)
-		copy(snapshot.Pix, canvas.Pix)
-		frames = append(frames, snapshot)
-		delay := 0
-		if i < len(g.Delay) {
-			delay = g.Delay[i] * 10
+		stddraw.Draw(canvas, frame.Bounds(), frame, frame.Bounds().Min, stddraw.Over)
+		anim.Image[i] = renderFrame(canvas.SubImage(crop), targetW, targetH)
+		anim.Delay[i] = g.Delay[i] * 10
+		switch disposal {
+		case gif.DisposalBackground:
+			fillNRGBA(canvas, frame.Bounds(), background)
+		case gif.DisposalPrevious:
+			canvas, restore = restore, canvas
 		}
-		delays = append(delays, delay)
 	}
-	return frames, delays
+	return anim
 }
 
 func gifBackground(g *gif.GIF) color.NRGBA {

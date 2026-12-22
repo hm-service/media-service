@@ -1,10 +1,11 @@
-module hiromuraki.dev/content-service/media
+module hiromuraki.dev/media-service
 
 go 1.27.5
 
 require (
 	github.com/disintegration/imaging v1.6.2
 	github.com/dsoprea/go-exif/v3 v3.0.1
+	github.com/gabriel-vasile/mimetype v1.4.17
 	github.com/gen2brain/webp v0.6.4
 	golang.org/x/image v0.49.0
 )

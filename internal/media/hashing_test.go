@@ -11,18 +11,9 @@ import (
 	"testing"
 )
 
-// These tests follow the reference imagehash (Pillow) implementation. A few
-// bits may differ because Pillow and imaging resample with slightly different
-// floating-point paths. A wrong DCT, coefficient order, threshold, or bit order
-// moves the result by far more than this bound.
-const maxHashReferenceDistance = 4
-
-func readHashSidecar(t *testing.T, path string) (uint64, bool) {
+func readHashSidecar(t *testing.T, path string) uint64 {
 	t.Helper()
 	b, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return 0, false
-	}
 	if err != nil {
 		t.Fatalf("read hash reference %s: %v", path, err)
 	}
@@ -30,16 +21,7 @@ func readHashSidecar(t *testing.T, path string) (uint64, bool) {
 	if err != nil {
 		t.Fatalf("parse hash reference %s: %v", path, err)
 	}
-	return v, true
-}
-
-func isImageFixture(name string) bool {
-	switch strings.ToLower(filepath.Ext(name)) {
-	case ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp":
-		return true
-	default:
-		return false
-	}
+	return v
 }
 
 func hashTripleFromFile(t *testing.T, path string) (uint64, uint64, uint64) {
@@ -62,38 +44,64 @@ func hashPairFromFile(t *testing.T, path string) (uint64, uint64) {
 }
 
 func TestHashesMatchPillowReferenceCorpus(t *testing.T) {
-	dir := filepath.Join("..", "..", "..", "data_test", "image")
+	dir := filepath.Join("..", "..", "..", "data_media_samples", "图像")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Skipf("reference corpus unavailable: %v", err)
 	}
 	checked := 0
 	for _, e := range entries {
-		if e.IsDir() || !isImageFixture(e.Name()) {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), "invalid-") || strings.HasPrefix(e.Name(), "unusual-") {
 			continue
 		}
-		path := filepath.Join(dir, e.Name())
-		wantAverage, hasAverage := readHashSidecar(t, path+".ahash")
-		wantPerceptual, hasPerceptual := readHashSidecar(t, path+".phash")
-		wantDifference, hasDifference := readHashSidecar(t, path+".dhash")
-		if !hasAverage || !hasPerceptual || !hasDifference {
+		group := filepath.Join(dir, e.Name())
+		files, err := filepath.Glob(filepath.Join(group, "_.*"))
+		if err != nil || len(files) != 1 {
+			t.Fatalf("expected one source in %s: %v", group, files)
+		}
+		info, err := os.Stat(files[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Size() > MaxImageFileSize {
 			continue
 		}
-		gotAverage, gotPerceptual, gotDifference := hashTripleFromFile(t, path)
-		aDistance := bits.OnesCount64(gotAverage ^ wantAverage)
-		pDistance := bits.OnesCount64(gotPerceptual ^ wantPerceptual)
-		dDistance := bits.OnesCount64(gotDifference ^ wantDifference)
-		if aDistance > maxHashReferenceDistance {
-			t.Errorf("%s average hash differs from Pillow by %d bits: got %016x want %016x", e.Name(), aDistance, gotAverage, wantAverage)
+		data, err := os.ReadFile(files[0])
+		if err != nil {
+			t.Fatal(err)
 		}
-		if pDistance > maxHashReferenceDistance {
-			t.Errorf("%s perceptual hash differs from Pillow by %d bits: got %016x want %016x", e.Name(), pDistance, gotPerceptual, wantPerceptual)
+		w, h, err := imageConfig(data)
+		if err != nil {
+			t.Fatalf("%s: %v", group, err)
 		}
-		if dDistance > maxHashReferenceDistance {
-			t.Errorf("%s difference hash differs from Pillow by %d bits: got %016x want %016x", e.Name(), dDistance, gotDifference, wantDifference)
+		if int64(w)*int64(h) > MaxPixels {
+			continue
 		}
-		if strings.HasPrefix(e.Name(), "07-") && (aDistance != 0 || pDistance != 0 || dDistance != 0) {
-			t.Errorf("07 sample must match Pillow bit-for-bit: average %d bits, perceptual %d bits, difference %d bits", aDistance, pDistance, dDistance)
+		img, err := decodeHashImage(data)
+		if err != nil {
+			t.Fatalf("%s: %v", group, err)
+		}
+		wantAverage := readHashSidecar(t, filepath.Join(group, "ahash.txt"))
+		wantPerceptual := readHashSidecar(t, filepath.Join(group, "phash.txt"))
+		wantDifference := readHashSidecar(t, filepath.Join(group, "dhash.txt"))
+		gotAverage, gotPerceptual, gotDifference := averageHashFromImage(img), perceptualHashFromImage(img), differenceHashFromImage(img)
+		// Keep all non-JPEG references exact. JPEG decoder rounding can
+		// change one threshold bit. The small HTTP reference stays exact.
+		limit := 0
+		if filepath.Ext(files[0]) == ".jpg" && !strings.HasPrefix(e.Name(), "07-") {
+			limit = 1
+		}
+		for _, pair := range []struct {
+			name      string
+			got, want uint64
+		}{
+			{"ahash", gotAverage, wantAverage},
+			{"phash", gotPerceptual, wantPerceptual},
+			{"dhash", gotDifference, wantDifference},
+		} {
+			if n := bits.OnesCount64(pair.got ^ pair.want); n > limit {
+				t.Errorf("%s %s differs by %d bits: got %016x want %016x", e.Name(), pair.name, n, pair.got, pair.want)
+			}
 		}
 		checked++
 	}
@@ -103,7 +111,7 @@ func TestHashesMatchPillowReferenceCorpus(t *testing.T) {
 }
 
 func TestHashesMatchPillowSimilarityBands(t *testing.T) {
-	similarDir := filepath.Join("..", "..", "..", "data_test", "image", "similar")
+	similarDir := filepath.Join("..", "..", "..", "data_media_samples", "感知哈希计算", "image", "similar")
 	raw, err := os.ReadFile(filepath.Join(similarDir, "similar.json"))
 	if err != nil {
 		t.Skipf("similarity fixture unavailable: %v", err)
@@ -154,12 +162,23 @@ func TestHashesRejectUnusableImages(t *testing.T) {
 		}
 	}
 
-	oversizedPixels := filepath.Join("..", "..", "..", "data_test", "image", "04-jpg-8000x6000-exif685.jpg")
+	oversizedPixels := filepath.Join("..", "..", "..", "data_media_samples", "图像", "04-jpg-8000x6000-exif685", "_.jpg")
 	data, err := os.ReadFile(oversizedPixels)
 	if err != nil {
 		t.Skipf("oversized fixture unavailable: %v", err)
 	}
 	if _, err := AverageHash(data); !errors.Is(err, ErrUnprocessable) {
 		t.Fatalf("over-limit image error = %v, want ErrUnprocessable", err)
+	}
+}
+
+func BenchmarkPerceptualBlock(b *testing.B) {
+	grid := make([]byte, perceptualGridSize*perceptualGridSize)
+	for i := range grid {
+		grid[i] = byte(i)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		perceptualBlock(grid)
 	}
 }

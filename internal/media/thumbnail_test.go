@@ -14,7 +14,7 @@ import (
 )
 
 func TestAnimatedGIFThumbnailKeepsAnimation(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "data_test", "image", "19-gif-500x500-4f.gif"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "data_media_samples", "图像", "19-gif-500x500-4f", "_.gif"))
 	if err != nil {
 		t.Skipf("fixture unavailable: %v", err)
 	}
@@ -104,7 +104,7 @@ func TestAnimatedGIFDecodeStopsAtFrameLimit(t *testing.T) {
 	}
 }
 
-func makeManyFrameGIF(t *testing.T, count, width, height int) []byte {
+func makeManyFrameGIF(t testing.TB, count, width, height int) []byte {
 	t.Helper()
 	palette := color.Palette{color.Black, color.White}
 	g := &gif.GIF{Config: image.Config{ColorModel: palette, Width: width, Height: height}}
@@ -163,5 +163,66 @@ func assertColorNear(t *testing.T, got color.Color, want color.NRGBA) {
 	if absDiff(int(c.R), int(want.R)) > 6 || absDiff(int(c.G), int(want.G)) > 6 ||
 		absDiff(int(c.B), int(want.B)) > 6 || absDiff(int(c.A), int(want.A)) > 6 {
 		t.Fatalf("color = %+v, want near %+v", c, want)
+	}
+}
+
+func TestWebPStillColorRange(t *testing.T) {
+	for _, lossless := range []bool{false, true} {
+		src := image.NewNRGBA(image.Rect(0, 0, 16, 16))
+		for y := range 16 {
+			for x := range 16 {
+				c := color.NRGBA{A: 255}
+				if x >= 8 {
+					c = color.NRGBA{255, 255, 255, 255}
+				}
+				if lossless {
+					c = color.NRGBA{31, 157, 218, uint8(x * 16)}
+				}
+				src.SetNRGBA(x, y, c)
+			}
+		}
+		var data bytes.Buffer
+		if err := webp.Encode(&data, src, webp.Options{Quality: 100, Lossless: lossless, Exact: true}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := DecodeOriented(data.Bytes())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if lossless && !bytes.Equal(src.Pix, got.Pix) {
+			t.Fatal("lossless WebP changed straight-alpha colors")
+		}
+		if !lossless && (got.NRGBAAt(0, 0).R > 3 || got.NRGBAAt(15, 15).R < 252) {
+			t.Fatalf("limited range: %v .. %v", got.NRGBAAt(0, 0), got.NRGBAAt(15, 15))
+		}
+	}
+}
+
+func TestWebPAnimationUsesFirstFrame(t *testing.T) {
+	a, b := image.NewNRGBA(image.Rect(0, 0, 8, 8)), image.NewNRGBA(image.Rect(0, 0, 8, 8))
+	for i := 0; i < len(a.Pix); i += 4 {
+		a.Pix[i], a.Pix[i+3] = 255, 255
+		b.Pix[i+2], b.Pix[i+3] = 255, 255
+	}
+	var data bytes.Buffer
+	if err := webp.EncodeAll(&data, &webp.WEBP{Image: []image.Image{a, b}, Delay: []int{100, 200}}, webp.Options{Lossless: true}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecodeOriented(data.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got.Pix, a.Pix) {
+		t.Fatalf("unexpected first pixel %v", got.NRGBAAt(0, 0))
+	}
+}
+
+func BenchmarkGIFThumbnail(b *testing.B) {
+	data := makeManyFrameGIF(b, 10, 640, 360)
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := CreateThumbnail(data, 160, 90, 80); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

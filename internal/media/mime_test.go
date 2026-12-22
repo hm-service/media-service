@@ -82,3 +82,21 @@ func TestSniffVideoContainers(t *testing.T) {
 		})
 	}
 }
+
+func TestSniffFallbackAndContainerPriority(t *testing.T) {
+	for _, input := range []string{"", "hello", `{"a":1}`, "<!doctype html><title>example</title>"} {
+		if got := Sniff([]byte(input)); got != "" {
+			t.Errorf("%q: unexpected %q", input, got)
+		}
+	}
+	head := make([]byte, SniffLength)
+	copy(head, "GIF89a")
+	head[188] = 0x47
+	if got := Sniff(head); got != "image/gif" {
+		t.Errorf("GIF misclassified as %q", got)
+	}
+	copy(head, "OggS")
+	if got := Sniff(append(head, []byte("\x80theora")...)); got != "audio/ogg" {
+		t.Errorf("read beyond prefix: %s", got)
+	}
+}

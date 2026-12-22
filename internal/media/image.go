@@ -9,9 +9,12 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 
+	"github.com/disintegration/imaging"
 	"github.com/gen2brain/webp"
 	_ "golang.org/x/image/bmp"
+	"golang.org/x/image/riff"
 	_ "golang.org/x/image/tiff"
+	xwebp "golang.org/x/image/webp"
 )
 
 // ErrUnprocessable marks input the service refuses by its very nature (bad image,
@@ -50,15 +53,13 @@ func ImageDimensions(data []byte) (int, int, error) {
 // DecodeOriented decodes an image and applies its EXIF orientation, returning
 // uncompressed 8-bit NRGBA pixels.
 func DecodeOriented(data []byte) (*image.NRGBA, error) {
+	var img image.Image
+	var err error
 	if Sniff(data) == "image/webp" {
-		img, err := webp.Decode(bytes.NewReader(data), webp.Options{AutoRotate: true})
-		if err != nil {
-			return nil, ErrUnprocessable
-		}
-		return toNRGBA(img), nil
+		img, err = decodeWebP(data)
+	} else {
+		img, _, err = image.Decode(bytes.NewReader(data))
 	}
-
-	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, ErrUnprocessable
 	}
@@ -67,6 +68,38 @@ func DecodeOriented(data []byte) (*image.NRGBA, error) {
 		out = applyOrientation(out, o)
 	}
 	return out, nil
+}
+
+// Static WebP defaults to limited-range YUVA in gen2brain/webp.
+// Request RGB from libwebp for VP8, but preserve straight alpha for VP8L.
+func decodeWebP(data []byte) (image.Image, error) {
+	_, chunks, err := riff.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	for {
+		id, _, _, err := chunks.Next()
+		if err != nil {
+			return nil, err
+		}
+		switch string(id[:]) {
+		case "ANIM", "ANMF":
+			return webp.Decode(bytes.NewReader(data))
+		case "VP8L":
+			return xwebp.Decode(bytes.NewReader(data))
+		case "VP8 ":
+			// DecodeAll uses the RGB path. Never request all animated frames.
+			cfg, err := webp.DecodeConfig(bytes.NewReader(data))
+			if err != nil || cfg.ColorModel != color.NYCbCrAModel {
+				return nil, ErrUnprocessable
+			}
+			frames, err := webp.DecodeAll(bytes.NewReader(data))
+			if err != nil || len(frames.Image) != 1 {
+				return nil, ErrUnprocessable
+			}
+			return frames.Image[0], nil
+		}
+	}
 }
 
 // imageConfig returns the stored pixel dimensions without decoding the pixels.
@@ -86,29 +119,18 @@ func imageConfig(data []byte) (int, int, error) {
 }
 
 func toNRGBA(img image.Image) *image.NRGBA {
-	if n, ok := img.(*image.NRGBA); ok && n.Rect.Min == (image.Point{}) {
-		out := image.NewNRGBA(n.Rect)
-		copy(out.Pix, n.Pix)
-		return out
+	ycc, ok := img.(*image.YCbCr)
+	if !ok {
+		return imaging.Clone(img)
 	}
-	b := img.Bounds()
-	w, h := b.Dx(), b.Dy()
-	out := image.NewNRGBA(image.Rect(0, 0, w, h))
-	if ycc, ok := img.(*image.YCbCr); ok {
-		for y := 0; y < h; y++ {
-			for x := 0; x < w; x++ {
-				r, g, bl := ycbcrToRGB(ycc, x+b.Min.X, y+b.Min.Y)
-				i := out.PixOffset(x, y)
-				out.Pix[i], out.Pix[i+1], out.Pix[i+2], out.Pix[i+3] = r, g, bl, 255
-			}
-		}
-		return out
-	}
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			r, g, bl, a := rgba8(img.At(x+b.Min.X, y+b.Min.Y))
+	// Preserve the JPEG rounding used by existing hashes.
+	b := ycc.Bounds()
+	out := image.NewNRGBA(image.Rectangle{Max: b.Size()})
+	for y := range b.Dy() {
+		for x := range b.Dx() {
+			r, g, bl := ycbcrToRGB(ycc, x+b.Min.X, y+b.Min.Y)
 			i := out.PixOffset(x, y)
-			out.Pix[i], out.Pix[i+1], out.Pix[i+2], out.Pix[i+3] = r, g, bl, a
+			out.Pix[i], out.Pix[i+1], out.Pix[i+2], out.Pix[i+3] = r, g, bl, 255
 		}
 	}
 	return out
@@ -151,60 +173,24 @@ func clamp8(v int) uint8 {
 	return uint8(v)
 }
 
-func rgba8(c color.Color) (uint8, uint8, uint8, uint8) {
-	switch v := c.(type) {
-	case color.NRGBA:
-		return v.R, v.G, v.B, v.A
-	case color.NRGBA64:
-		return uint8(v.R >> 8), uint8(v.G >> 8), uint8(v.B >> 8), uint8(v.A >> 8)
-	}
-	r, g, b, a := c.RGBA()
-	if a == 0 {
-		return 0, 0, 0, 0
-	}
-	if a != 0xffff {
-		r = r * 0xffff / a
-		g = g * 0xffff / a
-		b = b * 0xffff / a
-	}
-	return uint8(r >> 8), uint8(g >> 8), uint8(b >> 8), uint8(a >> 8)
-}
-
+// EXIF angles are clockwise; imaging rotates counter-clockwise.
 func applyOrientation(src *image.NRGBA, o int) *image.NRGBA {
-	w, h := src.Bounds().Dx(), src.Bounds().Dy()
-	if o == 1 {
+	switch o {
+	case 2:
+		return imaging.FlipH(src)
+	case 3:
+		return imaging.Rotate180(src)
+	case 4:
+		return imaging.FlipV(src)
+	case 5:
+		return imaging.Transpose(src)
+	case 6:
+		return imaging.Rotate270(src)
+	case 7:
+		return imaging.Transverse(src)
+	case 8:
+		return imaging.Rotate90(src)
+	default:
 		return src
 	}
-	dw, dh := w, h
-	if o >= 5 {
-		dw, dh = h, w
-	}
-	dst := image.NewNRGBA(image.Rect(0, 0, dw, dh))
-	for y := 0; y < dh; y++ {
-		for x := 0; x < dw; x++ {
-			var sx, sy int
-			switch o {
-			case 2:
-				sx, sy = w-1-x, y
-			case 3:
-				sx, sy = w-1-x, h-1-y
-			case 4:
-				sx, sy = x, h-1-y
-			case 5:
-				sx, sy = y, x
-			case 6:
-				sx, sy = y, h-1-x
-			case 7:
-				sx, sy = w-1-y, h-1-x
-			case 8:
-				sx, sy = w-1-y, x
-			default:
-				sx, sy = x, y
-			}
-			si := src.PixOffset(sx, sy)
-			di := dst.PixOffset(x, y)
-			copy(dst.Pix[di:di+4], src.Pix[si:si+4])
-		}
-	}
-	return dst
 }

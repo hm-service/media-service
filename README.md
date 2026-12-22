@@ -63,6 +63,17 @@
 `shutdown signal received`、`server shutdown`；`server started` 带构建注入的 `version` 字段（默认 `dev`）。
 优雅关闭等待 5 秒，超时以退出码 254 结束。
 
+## 测试
+
+```powershell
+go test -tags nodynamic -count=1 -v ./...
+go test -tags nodynamic ./internal/media -run '^$' -bench 'GIFThumbnail|PerceptualBlock' -benchmem
+```
+
+外部样本位于同级目录 `../data_media_samples`，视频集成测试使用 PATH 中的 ffmpeg 和 ffprobe。缺少样本或工具时，请查看测试输出中的 `SKIP`。方向变换、透明像素、GIF 恢复策略与 WebP 颜色范围另有内存构造的测试。
+
+Go 参考集对非 JPEG 图像逐位比较哈希。JPEG 解码舍入可造成 1 位差异，07 组仍要求完全相同。独立 HTTP 校验器对所有哈希均逐位比较，运行方式见 `../data_media_samples/validator/README.md`。
+
 ## 构建
 
 ```powershell

@@ -28,10 +28,10 @@ import (
 	"time"
 
 	"github.com/gen2brain/webp"
-	"hiromuraki.dev/content-service/media/i18n"
-	"hiromuraki.dev/content-service/media/internal/config"
-	"hiromuraki.dev/content-service/media/internal/httpapi"
-	"hiromuraki.dev/content-service/media/internal/media"
+	"hiromuraki.dev/media-service/i18n"
+	"hiromuraki.dev/media-service/internal/config"
+	"hiromuraki.dev/media-service/internal/httpapi"
+	"hiromuraki.dev/media-service/internal/media"
 )
 
 func newServer(origins []string, ffmpegPath, ffprobePath, cacheDir string) *httpapi.Server {

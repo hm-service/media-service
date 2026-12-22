@@ -24,7 +24,7 @@ import (
 
 	"github.com/gen2brain/webp"
 
-	"hiromuraki.dev/content-service/media/internal/config"
+	"hiromuraki.dev/media-service/internal/config"
 )
 
 func newTestServer(t *testing.T, trusted []string, ffmpegPath, ffprobePath string) *Server {
@@ -415,7 +415,7 @@ func hashRequest(t *testing.T, s *Server, path, src string) *httptest.ResponseRe
 }
 
 func TestHashEndpointsReturnReferenceHash(t *testing.T) {
-	imagePath := filepath.Join("..", "..", "..", "data_test", "image", "07-jpg-500x500-small.jpg")
+	imagePath := filepath.Join("..", "..", "..", "data_media_samples", "图像", "07-jpg-500x500-small", "_.jpg")
 	payload, err := os.ReadFile(imagePath)
 	if err != nil {
 		t.Skipf("fixture unavailable: %v", err)
@@ -426,15 +426,15 @@ func TestHashEndpointsReturnReferenceHash(t *testing.T) {
 	defer source.Close()
 	s := newTestServer(t, []string{source.URL}, "", "")
 	src := source.URL + "/small.jpg"
-	cases := []struct{ path, key, suffix string }{
-		{"/image/average-hash", "averageHash", ".ahash"},
-		{"/image/perceptual-hash", "perceptualHash", ".phash"},
-		{"/image/difference-hash", "differenceHash", ".dhash"},
+	cases := []struct{ path, key, sidecar string }{
+		{"/image/average-hash", "averageHash", "ahash.txt"},
+		{"/image/perceptual-hash", "perceptualHash", "phash.txt"},
+		{"/image/difference-hash", "differenceHash", "dhash.txt"},
 	}
 	for _, tc := range cases {
-		wantBytes, err := os.ReadFile(imagePath + tc.suffix)
+		wantBytes, err := os.ReadFile(filepath.Join(filepath.Dir(imagePath), tc.sidecar))
 		if err != nil {
-			t.Skipf("fixture sidecar unavailable: %v", err)
+			t.Fatalf("fixture sidecar unavailable: %v", err)
 		}
 		want := strings.TrimSpace(string(wantBytes))
 		rec := hashRequest(t, s, tc.path, src)

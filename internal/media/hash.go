@@ -37,20 +37,60 @@ func grayscaleHashInput(img *image.NRGBA) []uint8 {
 	return gray
 }
 
-// resizedHashPixels converts the image to the shared luma definition, then lets
-// imaging apply its Lanczos3 resampler. The grayscale conversion stays local so
-// the BT.601 rounding is identical across all hashes and Pillow's L mode.
-func resizedHashPixels(img *image.NRGBA, dstW, dstH int) []uint8 {
-	src := image.NewGray(img.Bounds())
-	copy(src.Pix, grayscaleHashInput(img))
-	resized := imaging.Resize(src, dstW, dstH, imaging.Lanczos)
-	pixels := make([]uint8, dstW*dstH)
-	for y := 0; y < dstH; y++ {
-		for x := 0; x < dstW; x++ {
-			pixels[y*dstW+x] = resized.NRGBAAt(x, y).R
+// Pillow's 8-bit Lanczos path rounds normalized weights to signed fixed
+// point and rounds pixels between passes. Near the hash threshold a single
+// gray level can change a bit. Reuse one output coordinate's weights at a
+// time so very wide sources do not require a full table of filter taps.
+func resizeGrayAxis(src []byte, width, height, size int, vertical bool) []byte {
+	length, lines := width, height
+	if vertical {
+		length, lines = height, width
+	}
+	if length == size {
+		return src
+	}
+	const unit = 1 << 22
+	ratio := float64(length) / float64(size)
+	scale := max(1.0, ratio)
+	radius := 3 * scale
+	dst := make([]byte, size*lines)
+	weights := make([]float64, min(length, int(math.Ceil(2*radius))+1))
+	for i := range size {
+		center := (float64(i) + 0.5) * ratio
+		start := max(0, int(center-radius+0.5))
+		end := min(length, int(center+radius+0.5))
+		taps := weights[:end-start]
+		total := 0.0
+		for k := range taps {
+			taps[k] = imaging.Lanczos.Kernel((float64(start+k) + 0.5 - center) / scale)
+			total += taps[k]
+		}
+		for k := range taps {
+			taps[k] = math.Round(taps[k] / total * unit)
+		}
+		for line := range lines {
+			sum := unit / 2
+			if vertical {
+				for k, weight := range taps {
+					sum += int(src[(start+k)*width+line]) * int(weight)
+				}
+				dst[i*width+line] = clamp8(sum >> 22)
+			} else {
+				row := src[line*width+start : line*width+end]
+				for k, weight := range taps {
+					sum += int(row[k]) * int(weight)
+				}
+				dst[line*size+i] = clamp8(sum >> 22)
+			}
 		}
 	}
-	return pixels
+	return dst
+}
+
+func resizedHashPixels(img *image.NRGBA, dstW, dstH int) []uint8 {
+	w, h := img.Rect.Dx(), img.Rect.Dy()
+	pixels := resizeGrayAxis(grayscaleHashInput(img), w, h, dstW, false)
+	return resizeGrayAxis(pixels, dstW, h, dstH, true)
 }
 
 func averageHashFromImage(img *image.NRGBA) uint64 {
@@ -72,8 +112,8 @@ func averageHashFromImage(img *image.NRGBA) uint64 {
 func perceptualHashFromImage(img *image.NRGBA) uint64 {
 	grid := resizedHashPixels(img, perceptualGridSize, perceptualGridSize)
 	block := perceptualBlock(grid)
-	sorted := append([]float64(nil), block...)
-	sort.Float64s(sorted)
+	sorted := block
+	sort.Float64s(sorted[:])
 	median := (sorted[31] + sorted[32]) / 2
 	var hash uint64
 	for i, v := range block {
@@ -84,31 +124,38 @@ func perceptualHashFromImage(img *image.NRGBA) uint64 {
 	return hash
 }
 
-func perceptualBlock(grid []uint8) []float64 {
-	basis := make([][]float64, perceptualGridSize)
+// Only the low-frequency 8x8 block contributes to the hash.
+var dctBasis = func() (basis [hashSize][perceptualGridSize]float64) {
 	for i := range basis {
-		basis[i] = make([]float64, perceptualGridSize)
 		for j := range basis[i] {
 			basis[i][j] = math.Cos(float64(i) * float64(2*j+1) * math.Pi / float64(2*perceptualGridSize))
 		}
 	}
-	rows := make([][]float64, perceptualGridSize)
-	for i := 0; i < perceptualGridSize; i++ {
-		rows[i] = make([]float64, perceptualGridSize)
+	return basis
+}()
+
+func perceptualBlock(grid []uint8) [hashSize * hashSize]float64 {
+	var rows [hashSize][perceptualGridSize]float64
+	for i := range rows {
 		for j := 0; j < perceptualGridSize; j++ {
 			var sum float64
 			for k := 0; k < perceptualGridSize; k++ {
-				sum += basis[i][k] * float64(grid[k*perceptualGridSize+j])
+				sum += dctBasis[i][k] * float64(grid[k*perceptualGridSize+j])
 			}
 			rows[i][j] = sum
 		}
 	}
-	block := make([]float64, hashSize*hashSize)
+	var block [hashSize * hashSize]float64
 	for i := 0; i < hashSize; i++ {
 		for j := 0; j < hashSize; j++ {
 			var sum float64
 			for k := 0; k < perceptualGridSize; k++ {
-				sum += rows[i][k] * basis[j][k]
+				sum += rows[i][k] * dctBasis[j][k]
+			}
+			// A constant row or column has zero AC energy. Roundoff from
+			// the two cosine sums must not decide bits when the median is zero.
+			if math.Abs(sum) < 1e-9 {
+				sum = 0
 			}
 			block[i*hashSize+j] = sum
 		}

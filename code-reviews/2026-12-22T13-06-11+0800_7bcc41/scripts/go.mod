@@ -1,10 +1,10 @@
-module hiromuraki.dev/content-service/media/reviewprobe
+module hiromuraki.dev/media-service/reviewprobe
 
 go 1.27.5
 
 require (
 	github.com/gen2brain/webp v0.6.4
-	hiromuraki.dev/content-service/media v0.0.0
+	hiromuraki.dev/media-service v0.0.0
 )
 
 require (
@@ -20,4 +20,4 @@ require (
 	gopkg.in/yaml.v2 v2.4.0 // indirect
 )
 
-replace hiromuraki.dev/content-service/media => ../../..
+replace hiromuraki.dev/media-service => ../../..

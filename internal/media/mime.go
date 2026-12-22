@@ -6,13 +6,12 @@ import (
 	"mime"
 	"path/filepath"
 	"strings"
+
+	"github.com/gabriel-vasile/mimetype"
 )
 
 // DefaultContentType is used when neither the bytes nor the file name reveal a type.
 const DefaultContentType = "application/octet-stream"
-
-// asfHeaderGUID is the ASF Header Object GUID; ASF/WMV files start with it.
-var asfHeaderGUID = []byte{0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11, 0xA6, 0xD9, 0x00, 0xAA, 0x00, 0x62, 0xCE, 0x6C}
 
 // Class is the coarse media classification used to pick a thumbnail strategy.
 type Class int
@@ -65,54 +64,18 @@ func isMember(set map[string]struct{}, v string) bool {
 	return ok
 }
 
-// Sniff identifies a MIME type from the leading bytes of a file. An empty string
-// means the type could not be determined.
+// SniffLength is shared by the HTTP prefix reader and local media checks.
 const SniffLength = 512
 
+// Sniff returns an empty string for unknown data and text so the caller
+// can still apply the explicit fileName fallback.
 func Sniff(head []byte) string {
-	if len(head) == 0 {
+	h := head[:min(len(head), SniffLength)]
+	if len(h) == 0 {
 		return ""
 	}
-	if len(head) > SniffLength {
-		head = head[:SniffLength]
-	}
-	if t := sniffLocal(head); t != "" {
-		return t
-	}
-	return sniffSignatures(head)
-}
-
-func sniffLocal(h []byte) string {
-	if len(h) >= 12 && string(h[:4]) == "RIFF" {
-		switch string(h[8:12]) {
-		case "WEBP":
-			return "image/webp"
-		case "WAVE":
-			return "audio/wav"
-		case "AVI ":
-			return "video/x-msvideo"
-		}
-	}
-	if len(h) >= 4 && bytes.Equal(h[:4], []byte{0x1A, 0x45, 0xDF, 0xA3}) {
-		area := h
-		if len(area) > 64 {
-			area = area[:64]
-		}
-		if bytes.Contains(area, []byte("webm")) {
-			return "video/webm"
-		}
-		return "video/x-matroska"
-	}
-	if bytes.HasPrefix(h, []byte("FLV\x01")) {
-		return "video/x-flv"
-	}
-	if bytes.HasPrefix(h, asfHeaderGUID) {
-		return "video/x-ms-wmv"
-	}
-	if len(h) >= 4 && h[0] == 0 && h[1] == 0 && h[2] == 1 && (h[3] == 0xBA || h[3] == 0xB3) {
-		return "video/mpeg"
-	}
-	if len(h) >= 376 && h[0] == 0x47 && h[188] == 0x47 {
+	// MPEG-TS has no single magic number. Check two packet boundaries.
+	if len(h) >= 376 && h[0] == 0x47 && h[188] == 0x47 && !bytes.HasPrefix(h, []byte("GIF8")) {
 		return "video/mp2t"
 	}
 	if bytes.HasPrefix(h, []byte("OggS")) {
@@ -121,66 +84,33 @@ func sniffLocal(h []byte) string {
 		}
 		return "audio/ogg"
 	}
-	if bytes.HasPrefix(h, []byte("fLaC")) {
-		return "audio/flac"
-	}
-	if len(h) >= 2 && h[0] == 0x1F && h[1] == 0x8B {
-		return "application/gzip"
-	}
-	if bytes.HasPrefix(h, []byte("PK\x03\x04")) || bytes.HasPrefix(h, []byte("PK\x05\x06")) {
-		return "application/zip"
-	}
-	if bytes.HasPrefix(h, []byte{0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C}) {
-		return "application/x-7z-compressed"
-	}
-	if bytes.HasPrefix(h, []byte("Rar!\x1A\x07\x01\x00")) || bytes.HasPrefix(h, []byte("Rar!\x1A\x07\x00")) {
-		return "application/vnd.rar"
-	}
-	return ""
-}
-
-func sniffSignatures(h []byte) string {
-	switch {
-	case len(h) >= 3 && h[0] == 0xFF && h[1] == 0xD8 && h[2] == 0xFF:
-		return "image/jpeg"
-	case bytes.HasPrefix(h, []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}):
-		return "image/png"
-	case bytes.HasPrefix(h, []byte("GIF87a")) || bytes.HasPrefix(h, []byte("GIF89a")):
-		return "image/gif"
-	case bytes.HasPrefix(h, []byte("BM")):
-		return "image/bmp"
-	case bytes.HasPrefix(h, []byte{0x49, 0x49, 0x2A, 0x00}) || bytes.HasPrefix(h, []byte{0x4D, 0x4D, 0x00, 0x2A}):
-		return "image/tiff"
-	case bytes.HasPrefix(h, []byte{0x00, 0x00, 0x01, 0x00}):
-		return "image/x-icon"
-	}
-
-	// ISO base media file format: a "ftyp" box starts at offset 4.
-	if len(h) >= 12 && string(h[4:8]) == "ftyp" {
-		brand := string(h[8:12])
-		switch {
-		case brand == "qt  ":
-			return "video/quicktime"
-		case strings.HasPrefix(brand, "3gp"):
-			return "video/3gpp"
-		case brand == "M4A ":
+	detected := mimetype.Detect(h)
+	// Map container subtypes and aliases to the service's stable MIME values.
+	for m := detected; m != nil; m = m.Parent() {
+		typ, _, _ := strings.Cut(m.String(), ";")
+		switch typ {
+		case "application/octet-stream", "text/plain":
+			return ""
+		case "video/matroska":
+			return "video/x-matroska"
+		case "video/x-ms-asf":
+			return "video/x-ms-wmv"
+		case "image/apng":
+			return "image/png"
+		case "image/vnd.microsoft.icon":
+			return "image/x-icon"
+		case "audio/x-m4a":
 			return "audio/mp4"
-		case brand == "M4V ":
-			return "video/x-m4v"
-		case brand == "avif" || brand == "avis":
-			return "image/avif"
-		case brand == "heic" || brand == "heix" || brand == "mif1":
+		case "image/heif":
 			return "image/heic"
-		default:
-			return "video/mp4"
 		}
-	}
-
-	if bytes.HasPrefix(h, []byte("ID3")) || (len(h) >= 2 && h[0] == 0xFF && (h[1]&0xE0) == 0xE0) {
-		return "audio/mpeg"
-	}
-	if bytes.HasPrefix(h, []byte("\x89PNG")) {
-		return "image/png"
+		if ClassOf(typ) != ClassUnknown || typ == "image/avif" || typ == "image/heic" {
+			return typ
+		}
+		switch typ {
+		case "application/pdf", "application/zip", "application/gzip", "application/x-7z-compressed", "application/vnd.rar":
+			return typ
+		}
 	}
 	return ""
 }
