@@ -1,0 +1,346 @@
+{
+  "functions": [
+    {
+      "name": "image.phash",
+      "descriptionKey": "function.image.phash.description",
+      "method": "GET",
+      "path": "/image/perceptual-hash",
+      "input": {
+        "src": {
+          "type": "string",
+          "required": true,
+          "descriptionKey": "function.input.src.description"
+        }
+      },
+      "output": {
+        "contentType": "application/json",
+        "fields": {
+          "perceptualHash": "string",
+          "src": "string"
+        }
+      }
+    },
+    {
+      "name": "image.ahash",
+      "descriptionKey": "function.image.ahash.description",
+      "method": "GET",
+      "path": "/image/average-hash",
+      "input": {
+        "src": {
+          "type": "string",
+          "required": true,
+          "descriptionKey": "function.input.src.description"
+        }
+      },
+      "output": {
+        "contentType": "application/json",
+        "fields": {
+          "averageHash": "string",
+          "src": "string"
+        }
+      }
+    },
+    {
+      "name": "image.dhash",
+      "descriptionKey": "function.image.dhash.description",
+      "method": "GET",
+      "path": "/image/difference-hash",
+      "input": {
+        "src": {
+          "type": "string",
+          "required": true,
+          "descriptionKey": "function.input.src.description"
+        }
+      },
+      "output": {
+        "contentType": "application/json",
+        "fields": {
+          "differenceHash": "string",
+          "src": "string"
+        }
+      }
+    },
+    {
+      "name": "image.thumbnail",
+      "descriptionKey": "function.image.thumbnail.description",
+      "method": "GET",
+      "path": "/image/thumbnail",
+      "input": {
+        "height": {
+          "type": "integer",
+          "required": true
+        },
+        "quality": {
+          "type": "integer",
+          "required": false,
+          "default": 80
+        },
+        "src": {
+          "type": "string",
+          "required": true,
+          "descriptionKey": "function.input.src.description"
+        },
+        "width": {
+          "type": "integer",
+          "required": true
+        }
+      },
+      "output": {
+        "contentType": "image/webp"
+      }
+    },
+    {
+      "name": "image.exif",
+      "descriptionKey": "function.image.exif.description",
+      "method": "GET",
+      "path": "/image/exif",
+      "input": {
+        "src": {
+          "type": "string",
+          "required": true,
+          "descriptionKey": "function.input.src.description"
+        }
+      },
+      "output": {
+        "contentType": "application/json",
+        "fields": {
+          "exif": "object",
+          "src": "string"
+        }
+      }
+    },
+    {
+      "name": "image.dimensions",
+      "descriptionKey": "function.image.dimensions.description",
+      "method": "GET",
+      "path": "/image/dimensions",
+      "input": {
+        "src": {
+          "type": "string",
+          "required": true,
+          "descriptionKey": "function.input.src.description"
+        }
+      },
+      "output": {
+        "contentType": "application/json",
+        "fields": {
+          "height": "integer",
+          "src": "string",
+          "width": "integer"
+        }
+      }
+    },
+    {
+      "name": "video.thumbnail",
+      "descriptionKey": "function.video.thumbnail.description",
+      "method": "GET",
+      "path": "/video/thumbnail",
+      "input": {
+        "height": {
+          "type": "integer",
+          "required": true
+        },
+        "quality": {
+          "type": "integer",
+          "required": false,
+          "default": 80
+        },
+        "src": {
+          "type": "string",
+          "required": true,
+          "descriptionKey": "function.input.src.description"
+        },
+        "width": {
+          "type": "integer",
+          "required": true
+        }
+      },
+      "output": {
+        "contentType": "image/webp"
+      }
+    },
+    {
+      "name": "video.dimensions",
+      "descriptionKey": "function.video.dimensions.description",
+      "method": "GET",
+      "path": "/video/dimensions",
+      "input": {
+        "src": {
+          "type": "string",
+          "required": true,
+          "descriptionKey": "function.input.src.description"
+        }
+      },
+      "output": {
+        "contentType": "application/json",
+        "fields": {
+          "height": "integer",
+          "src": "string",
+          "width": "integer"
+        }
+      }
+    },
+    {
+      "name": "video.duration",
+      "descriptionKey": "function.video.duration.description",
+      "method": "GET",
+      "path": "/video/duration",
+      "input": {
+        "src": {
+          "type": "string",
+          "required": true,
+          "descriptionKey": "function.input.src.description"
+        }
+      },
+      "output": {
+        "contentType": "application/json",
+        "fields": {
+          "duration": "number",
+          "src": "string"
+        }
+      }
+    },
+    {
+      "name": "video.framerate",
+      "descriptionKey": "function.video.framerate.description",
+      "method": "GET",
+      "path": "/video/framerate",
+      "input": {
+        "src": {
+          "type": "string",
+          "required": true,
+          "descriptionKey": "function.input.src.description"
+        }
+      },
+      "output": {
+        "contentType": "application/json",
+        "fields": {
+          "framerate": "number",
+          "src": "string"
+        }
+      }
+    },
+    {
+      "name": "video.frames.{x}",
+      "descriptionKey": "function.video.frames.description",
+      "method": "GET",
+      "path": "/video/frames/{x}",
+      "input": {
+        "src": {
+          "type": "string",
+          "required": true,
+          "descriptionKey": "function.input.src.description"
+        },
+        "x": {
+          "type": "string",
+          "required": true,
+          "descriptionKey": "function.input.x.description"
+        }
+      },
+      "output": {
+        "contentType": "image/png"
+      }
+    },
+    {
+      "name": "video.poster",
+      "descriptionKey": "function.video.poster.description",
+      "method": "GET",
+      "path": "/video/poster",
+      "input": {
+        "src": {
+          "type": "string",
+          "required": true,
+          "descriptionKey": "function.input.src.description"
+        }
+      },
+      "output": {
+        "contentType": "image/*"
+      }
+    },
+    {
+      "name": "file.type",
+      "descriptionKey": "function.file.type.description",
+      "method": "GET",
+      "path": "/file/type",
+      "input": {
+        "fileName": {
+          "type": "string",
+          "required": false,
+          "descriptionKey": "function.input.file_name.description"
+        },
+        "src": {
+          "type": "string",
+          "required": true,
+          "descriptionKey": "function.input.src.description"
+        }
+      },
+      "output": {
+        "contentType": "application/json",
+        "fields": {
+          "contentType": "string",
+          "src": "string"
+        }
+      }
+    },
+    {
+      "name": "file.sha256",
+      "descriptionKey": "function.file.sha256.description",
+      "method": "GET",
+      "path": "/file/sha256",
+      "input": {
+        "src": {
+          "type": "string",
+          "required": true,
+          "descriptionKey": "function.input.src.description"
+        }
+      },
+      "output": {
+        "contentType": "application/json",
+        "fields": {
+          "sha256": "string",
+          "src": "string"
+        }
+      }
+    },
+    {
+      "name": "file.sha512",
+      "descriptionKey": "function.file.sha512.description",
+      "method": "GET",
+      "path": "/file/sha512",
+      "input": {
+        "src": {
+          "type": "string",
+          "required": true,
+          "descriptionKey": "function.input.src.description"
+        }
+      },
+      "output": {
+        "contentType": "application/json",
+        "fields": {
+          "sha512": "string",
+          "src": "string"
+        }
+      }
+    },
+    {
+      "name": "file.md5",
+      "descriptionKey": "function.file.md5.description",
+      "method": "GET",
+      "path": "/file/md5",
+      "input": {
+        "src": {
+          "type": "string",
+          "required": true,
+          "descriptionKey": "function.input.src.description"
+        }
+      },
+      "output": {
+        "contentType": "application/json",
+        "fields": {
+          "md5": "string",
+          "src": "string"
+        }
+      }
+    }
+  ]
+}

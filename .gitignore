@@ -1,0 +1,14 @@
+# 本地状态与构建产物
+.*
+!.github/
+!.vscode/
+!.gitignore
+!.gitattributes
+!.dockerignore
+
+/bin/
+/dist/
+*.test
+*.out
+*.exe
+*.log
