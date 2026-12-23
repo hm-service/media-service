@@ -14,7 +14,7 @@ import (
 )
 
 func TestAnimatedGIFThumbnailKeepsAnimation(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "data_media_samples", "图像", "19-gif-500x500-4f", "_.gif"))
+	data, err := os.ReadFile(filepath.Join("..", "..", ".data-test-media", "图像", "19-gif-500x500-4f", "_.gif"))
 	if err != nil {
 		t.Skipf("fixture unavailable: %v", err)
 	}

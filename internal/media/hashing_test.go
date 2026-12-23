@@ -44,7 +44,7 @@ func hashPairFromFile(t *testing.T, path string) (uint64, uint64) {
 }
 
 func TestHashesMatchPillowReferenceCorpus(t *testing.T) {
-	dir := filepath.Join("..", "..", "..", "data_media_samples", "图像")
+	dir := filepath.Join("..", "..", ".data-test-media", "图像")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Skipf("reference corpus unavailable: %v", err)
@@ -111,7 +111,7 @@ func TestHashesMatchPillowReferenceCorpus(t *testing.T) {
 }
 
 func TestHashesMatchPillowSimilarityBands(t *testing.T) {
-	similarDir := filepath.Join("..", "..", "..", "data_media_samples", "感知哈希计算", "image", "similar")
+	similarDir := filepath.Join("..", "..", ".data-test-media", "感知哈希计算", "image", "similar")
 	raw, err := os.ReadFile(filepath.Join(similarDir, "similar.json"))
 	if err != nil {
 		t.Skipf("similarity fixture unavailable: %v", err)
@@ -162,7 +162,7 @@ func TestHashesRejectUnusableImages(t *testing.T) {
 		}
 	}
 
-	oversizedPixels := filepath.Join("..", "..", "..", "data_media_samples", "图像", "04-jpg-8000x6000-exif685", "_.jpg")
+	oversizedPixels := filepath.Join("..", "..", ".data-test-media", "图像", "04-jpg-8000x6000-exif685", "_.jpg")
 	data, err := os.ReadFile(oversizedPixels)
 	if err != nil {
 		t.Skipf("oversized fixture unavailable: %v", err)

@@ -13,7 +13,7 @@ import (
 
 func readMediaFixture(t *testing.T, name string) []byte {
 	t.Helper()
-	path := filepath.Join("..", "..", "..", "data_media_samples", "图像", strings.TrimSuffix(name, filepath.Ext(name)), "_"+filepath.Ext(name))
+	path := filepath.Join("..", "..", ".data-test-media", "图像", strings.TrimSuffix(name, filepath.Ext(name)), "_"+filepath.Ext(name))
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Skipf("fixture unavailable: %v", err)

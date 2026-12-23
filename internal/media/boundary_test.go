@@ -43,7 +43,7 @@ func TestRenderFrameCopiesTransparentCrop(t *testing.T) {
 }
 
 func TestBoundaryVideo(t *testing.T) {
-	root := filepath.Join("..", "..", "..", "data_media_samples", "视频")
+	root := filepath.Join("..", "..", ".data-test-media", "视频")
 	if _, err := os.Stat(root); errors.Is(err, os.ErrNotExist) {
 		t.Skip("external video samples unavailable")
 	}

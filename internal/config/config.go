@@ -40,7 +40,7 @@ func Load(args ...string) (Config, error) {
 	fs := flag.NewFlagSet("media", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 
-	allowedOrigins := fs.String("allowed-origins", os.Getenv("ALLOWED_ORIGINS"), "comma-separated allowed source origins (env ALLOWED_ORIGINS)")
+	allowedOrigins := fs.String("allowed-origins", os.Getenv("ALLOWED_ORIGINS"), "comma-separated allowed source origins, hostnames, IPs, or CIDRs (env ALLOWED_ORIGINS)")
 	host := fs.String("host", envOr("HOST", DefaultHost), "listen host (env HOST)")
 	port := fs.String("port", envOr("PORT", DefaultPort), "listen port (env PORT)")
 	cacheDir := fs.String("cache-dir", envOr("CACHE_DIR", os.TempDir()), "directory for temporary source files (env CACHE_DIR)")
@@ -63,7 +63,7 @@ func Load(args ...string) (Config, error) {
 		}
 	}
 	if len(cfg.AllowedOrigins) == 0 {
-		return cfg, fmt.Errorf("ALLOWED_ORIGINS / --allowed-origins must contain at least one origin")
+		return cfg, fmt.Errorf("ALLOWED_ORIGINS / --allowed-origins must contain at least one origin, hostname, IP, or CIDR")
 	}
 
 	cfg.CacheDir = strings.TrimSpace(*cacheDir)

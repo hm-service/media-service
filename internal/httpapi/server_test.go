@@ -415,7 +415,7 @@ func hashRequest(t *testing.T, s *Server, path, src string) *httptest.ResponseRe
 }
 
 func TestHashEndpointsReturnReferenceHash(t *testing.T) {
-	imagePath := filepath.Join("..", "..", "..", "data_media_samples", "图像", "07-jpg-500x500-small", "_.jpg")
+	imagePath := filepath.Join("..", "..", ".data-test-media", "图像", "07-jpg-500x500-small", "_.jpg")
 	payload, err := os.ReadFile(imagePath)
 	if err != nil {
 		t.Skipf("fixture unavailable: %v", err)

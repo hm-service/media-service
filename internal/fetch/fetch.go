@@ -38,7 +38,7 @@ func (e *StatusError) Error() string {
 // Fetcher downloads source URLs. It only makes GET requests and follows at most
 // maxRedirects redirects, validating every hop against the origin allowlist.
 type Fetcher struct {
-	allowed  map[string]struct{}
+	allowed  *allowlist
 	maxBytes int64
 	cacheDir string
 	client   *http.Client
@@ -60,17 +60,14 @@ func New(allowedOrigins []string, maxBytes int64, cacheDir string) (*Fetcher, er
 		return nil, fmt.Errorf("prepare cache directory: %w", err)
 	}
 
+	allowed, err := newAllowlist(allowedOrigins)
+	if err != nil {
+		return nil, err
+	}
 	f := &Fetcher{
-		allowed:  make(map[string]struct{}, len(allowedOrigins)),
+		allowed:  allowed,
 		maxBytes: maxBytes,
 		cacheDir: cacheDir,
-	}
-	for _, raw := range allowedOrigins {
-		origin, err := NormalizeOrigin(raw)
-		if err != nil {
-			return nil, fmt.Errorf("allowed origin %q: %w", raw, err)
-		}
-		f.allowed[origin] = struct{}{}
 	}
 
 	transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -79,9 +76,10 @@ func New(allowedOrigins []string, maxBytes int64, cacheDir string) (*Fetcher, er
 	return f, nil
 }
 
-// NormalizeOrigin validates one allowed-origin entry and returns its canonical
-// scheme://host[:port] form. Entries with a path, query, fragment, or userinfo are
-// rejected because ALLOWED_ORIGINS is an origin allowlist, not a URL list.
+// NormalizeOrigin validates a full-origin allowlist entry and returns its
+// canonical scheme://host[:port] form. Entries with a path, query, fragment, or
+// userinfo are rejected because ALLOWED_ORIGINS is an origin allowlist, not a
+// URL list. Host-only rules (domains, IPs, and CIDRs) are handled by allowlist.
 func NormalizeOrigin(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
@@ -98,7 +96,7 @@ func (f *Fetcher) validateURL(u *url.URL) error {
 	if err != nil {
 		return err
 	}
-	if _, ok := f.allowed[origin]; !ok {
+	if !f.allowed.allows(origin, u) {
 		return ErrOriginNotAllowed
 	}
 	return nil

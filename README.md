@@ -5,7 +5,7 @@
 ## 通用约定
 
 - 所有业务接口使用 `GET`，并要求查询参数 `src`。`src` 是完整源 URL 的 UTF-8 base64url 编码，必须无 `=` padding，解码后不超过 8192 字节。
-- 源只允许 `ALLOWED_ORIGINS` 中的 `http`/`https` origin；重定向逐跳校验，最多 5 跳。源类型由字节嗅探判断，不信任上游 `Content-Type`。
+- 源只允许 `ALLOWED_ORIGINS` 列出的 `http`/`https` 来源；重定向逐跳校验，最多 5 跳。源类型由字节嗅探判断，不信任上游 `Content-Type`。
 - 成功响应为媒体字节或 JSON，统一带 `Cache-Control: no-store`；错误为 `application/problem+json`。用户文案默认 `en-us`，按 `Accept-Language` 在 `en-us` / `zh-cn` 间协商；响应带 `Content-Language` 与 `Vary: Accept-Language`。
 - 图片文件不超过 64 MiB；图片解码与视频取帧的显示像素不超过 4096×4096。源响应默认不超过 256 MiB，单请求时限默认 2 分钟。
 - 所有响应带 `X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`X-Frame-Options: DENY`。
@@ -70,9 +70,9 @@ go test -tags nodynamic -count=1 -v ./...
 go test -tags nodynamic ./internal/media -run '^$' -bench 'GIFThumbnail|PerceptualBlock' -benchmem
 ```
 
-外部样本位于同级目录 `../data_media_samples`，视频集成测试使用 PATH 中的 ffmpeg 和 ffprobe。缺少样本或工具时，请查看测试输出中的 `SKIP`。方向变换、透明像素、GIF 恢复策略与 WebP 颜色范围另有内存构造的测试。
+外部样本位于本目录的 `.data-test-media/`，视频集成测试使用 PATH 中的 ffmpeg 和 ffprobe。缺少样本或工具时，请查看测试输出中的 `SKIP`。方向变换、透明像素、GIF 恢复策略与 WebP 颜色范围另有内存构造的测试。
 
-Go 参考集对非 JPEG 图像逐位比较哈希。JPEG 解码舍入可造成 1 位差异，07 组仍要求完全相同。独立 HTTP 校验器对所有哈希均逐位比较，运行方式见 `../data_media_samples/validator/README.md`。
+Go 参考集对非 JPEG 图像逐位比较哈希。JPEG 解码舍入可造成 1 位差异，07 组仍要求完全相同。独立 HTTP 校验器对所有哈希均逐位比较，运行方式见 `.data-test-media/validator/README.md`。
 
 ## 构建
 
@@ -87,7 +87,7 @@ Go 参考集对非 JPEG 图像逐位比较哈希。JPEG 解码舍入可造成 1 
 ## 运行与配置
 
 ```powershell
-go run ./cmd/media --allowed-origins https://content.example.com --port 8080
+go run ./cmd/media --allowed-origins content.example.com,10.8.0.0/24 --port 8080
 ```
 
 | 环境变量 | CLI 参数 | 默认值 |
@@ -104,6 +104,14 @@ go run ./cmd/media --allowed-origins https://content.example.com --port 8080
 
 每个环境变量都有对应的 CLI 参数，CLI 参数优先；完整参数见 `--help`。`CACHE_DIR` 目录不存在时会创建，源文件在请求结束后删除。
 `HOST` 非空时必须是合法 IP 字面量，`PORT` 必须是 1–65535 的整数，否则在启动前拒绝。
+
+`ALLOWED_ORIGINS` 逗号分隔，每项可以是：
+
+- 完整 origin，如 `https://content.example.com:8443`：精确匹配 scheme、host、port。
+- 域名，如 `content.example.com`：只按 host 匹配；`*.example.com` 匹配其任意深度的子域名。
+- IP 或 CIDR，如 `10.8.0.7`、`10.8.0.0/24`：只按 host 中的 IP 字面量匹配，不会对域名做 DNS 解析。
+
+域名、IP、CIDR 规则不检查 scheme 和 port。完整 origin 仍保持原有精确语义。
 
 `TRUSTED_PROXIES` 只影响访问日志中 `client_ip` 的解析：直连对端必须属于可信代理，才会读取
 `X-Forwarded-For`（从右向左跳过可信代理，第一个不可信地址即客户端）、回落到 `X-Real-IP`，否则使用直连地址。

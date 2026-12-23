@@ -32,7 +32,7 @@ func requireVideoTools(t *testing.T) (string, string) {
 
 func videoFixture(t *testing.T, name string) []byte {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "data_media_samples", "视频", strings.TrimSuffix(name, filepath.Ext(name)), "_"+filepath.Ext(name)))
+	data, err := os.ReadFile(filepath.Join("..", "..", ".data-test-media", "视频", strings.TrimSuffix(name, filepath.Ext(name)), "_"+filepath.Ext(name)))
 	if err != nil {
 		t.Skipf("video fixture unavailable: %v", err)
 	}
@@ -67,7 +67,7 @@ func assertJSONFieldCount(t *testing.T, rec *httptest.ResponseRecorder, want int
 }
 
 func TestImageDimensionsEndpointAppliesOrientation(t *testing.T) {
-	payload, err := os.ReadFile(filepath.Join("..", "..", "..", "data_media_samples", "图像", "16-rot-jpg-1920x1080-orient6", "_.jpg"))
+	payload, err := os.ReadFile(filepath.Join("..", "..", ".data-test-media", "图像", "16-rot-jpg-1920x1080-orient6", "_.jpg"))
 	if err != nil {
 		t.Skipf("image fixture unavailable: %v", err)
 	}
@@ -93,7 +93,7 @@ func TestImageDimensionsEndpointAppliesOrientation(t *testing.T) {
 }
 
 func TestImageEXIFEndpointReturnsDictionary(t *testing.T) {
-	payload, err := os.ReadFile(filepath.Join("..", "..", "..", "data_media_samples", "图像", "12-png-1600x1000-exif302", "_.png"))
+	payload, err := os.ReadFile(filepath.Join("..", "..", ".data-test-media", "图像", "12-png-1600x1000-exif302", "_.png"))
 	if err != nil {
 		t.Skipf("image fixture unavailable: %v", err)
 	}
