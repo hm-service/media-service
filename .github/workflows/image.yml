@@ -1,0 +1,81 @@
+name: Image
+
+on:
+    workflow_call:
+        inputs:
+            version:
+                description: "要发布的版本 tag，如 v2027.01.01-1"
+                type: string
+                required: true
+
+jobs:
+    build:
+        runs-on: ubuntu-latest
+
+        permissions:
+            contents: read
+            packages: write
+
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v7
+
+            - name: Set up QEMU
+              uses: docker/setup-qemu-action@v4
+
+            - name: Set up Docker Buildx
+              uses: docker/setup-buildx-action@v4
+
+            - name: Log in to GitHub Container Registry (GHCR)
+              uses: docker/login-action@v4
+              with:
+                  registry: ghcr.io
+                  username: ${{ github.actor }}
+                  password: ${{ secrets.GITHUB_TOKEN }}
+
+            - name: Log in to ACR
+              uses: docker/login-action@v4
+              with:
+                  registry: ${{ secrets.ALIYUN_REGISTRY }}
+                  username: ${{ secrets.ALIYUN_REGISTRY_USER }}
+                  password: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
+
+            - name: Resolve image tags
+              id: tags
+              env:
+                  VERSION: ${{ inputs.version }}
+                  REGISTRY: ${{ secrets.ALIYUN_REGISTRY }}
+                  NAMESPACE: ${{ secrets.ALIYUN_REGISTRY_NAMESPACE }}
+              run: |
+                  set -euo pipefail
+                  if [[ -z "$REGISTRY" || -z "$NAMESPACE" ]]; then
+                      echo "ALIYUN_REGISTRY / ALIYUN_REGISTRY_NAMESPACE are not set" >&2
+                      exit 1
+                  fi
+                  if [[ -z "$VERSION" ]]; then
+                      echo "version is required" >&2
+                      exit 1
+                  fi
+                  owner="${GITHUB_REPOSITORY_OWNER,,}"
+                  refs=("$VERSION" latest)
+                  {
+                      echo "tags<<TAGS"
+                      for ref in "${refs[@]}"; do
+                          echo "ghcr.io/$owner/media-service:$ref"
+                          echo "$REGISTRY/$NAMESPACE/media-service:$ref"
+                      done
+                      echo "TAGS"
+                  } >> "$GITHUB_OUTPUT"
+
+            - name: Build and push
+              uses: docker/build-push-action@v7
+              with:
+                  context: .
+                  push: true
+                  provenance: false
+                  platforms: linux/amd64,linux/arm64
+                  tags: ${{ steps.tags.outputs.tags }}
+                  build-args: |
+                      VERSION=${{ inputs.version }}
+                  cache-from: type=gha
+                  cache-to: type=gha,mode=max

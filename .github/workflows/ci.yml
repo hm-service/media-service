@@ -1,0 +1,49 @@
+name: CI
+
+on:
+    # 日常推送只跑检查，不构建二进制与镜像；发版见 release.yml。
+    push:
+        branches:
+            - main
+        paths-ignore:
+            - "AGENTS.md"
+            - "TEST_HANDOFF.md"
+
+            - "README.md"
+            - "media-service.container"
+            - "code-reviews/**"
+            - "LICENSE"
+            - ".gitignore"
+    workflow_call:
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+jobs:
+    test-go:
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v7
+
+            - name: Set up Go
+              uses: actions/setup-go@v7
+              with:
+                  go-version-file: go.mod
+                  cache: true
+
+            - name: Install ffmpeg
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y --no-install-recommends ffmpeg
+
+            - name: gofmt
+              run: test -z "$(gofmt -l .)"
+
+            - name: go vet
+              run: go vet -tags nodynamic ./...
+
+            - name: go test
+              run: go test -tags nodynamic ./... -count=1
