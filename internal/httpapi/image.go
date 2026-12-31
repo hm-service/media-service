@@ -3,6 +3,7 @@ package httpapi
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 
 	"hiromuraki.dev/media-service/internal/media"
@@ -45,23 +46,41 @@ func (s *Server) handleImageEXIF(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) imageResult(w http.ResponseWriter, r *http.Request, compute func([]byte) (map[string]any, error)) {
-	source, path, ctx, cleanup, ok := s.openSourceForFunction(w, r)
-	if !ok {
-		return
-	}
-	defer cleanup()
-	if err := ctx.Err(); err != nil {
-		s.writeError(w, r, err)
-		return
-	}
-	data, err := os.ReadFile(path)
+	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		s.writeError(w, r, media.ErrUnavailable)
+		writeProblem(w, r, http.StatusBadRequest, "error.request.query_malformed")
 		return
 	}
-	if err := ctx.Err(); err != nil {
-		s.writeError(w, r, err)
-		return
+	ctx := r.Context()
+	var source string
+	var data []byte
+	if r.Method == http.MethodPost {
+		data = s.readPostedImage(w, r, q)
+		if data == nil {
+			return
+		}
+	} else {
+		var path string
+		var cleanup func()
+		var ok bool
+		source, path, ctx, cleanup, ok = s.downloadSource(w, r, q)
+		if !ok {
+			return
+		}
+		defer cleanup()
+		if err := ctx.Err(); err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+		data, err = os.ReadFile(path)
+		if err != nil {
+			s.writeError(w, r, media.ErrUnavailable)
+			return
+		}
+		if err := ctx.Err(); err != nil {
+			s.writeError(w, r, err)
+			return
+		}
 	}
 	result, err := compute(data)
 	if err != nil {
@@ -72,7 +91,9 @@ func (s *Server) imageResult(w http.ResponseWriter, r *http.Request, compute fun
 		s.writeError(w, r, err)
 		return
 	}
-	result["src"] = source
+	if source != "" {
+		result["src"] = source
+	}
 	if err := writeJSONResult(w, result); err != nil {
 		s.writeError(w, r, err)
 	}

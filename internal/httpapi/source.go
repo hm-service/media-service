@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
+
+	"hiromuraki.dev/media-service/internal/media"
 )
 
 // openSourceForFunction downloads the query's src into a temporary file. The
@@ -45,4 +48,44 @@ func (s *Server) removeTempSource(path string) {
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		s.logger.Warn("remove temporary source", "errorType", fmt.Sprintf("%T", err))
 	}
+}
+
+// readBinaryBody returns nil after writing the error response.
+func (s *Server) readBinaryBody(w http.ResponseWriter, r *http.Request, q url.Values, maxBytes int64) []byte {
+	if q.Has("src") {
+		writeProblem(w, r, http.StatusBadRequest, "error.request.body_src")
+		return nil
+	}
+	if r.ContentLength > maxBytes {
+		w.Header().Set("Connection", "close")
+		writeProblem(w, r, http.StatusRequestEntityTooLarge, "error.request.body_limit", maxBytes)
+		return nil
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+	data, err := io.ReadAll(r.Body)
+	var limit *http.MaxBytesError
+	switch {
+	case errors.As(err, &limit):
+		w.Header().Set("Connection", "close")
+		writeProblem(w, r, http.StatusRequestEntityTooLarge, "error.request.body_limit", maxBytes)
+		return nil
+	case os.IsTimeout(err):
+		w.Header().Set("Connection", "close")
+		s.writeError(w, r, context.DeadlineExceeded)
+		return nil
+	case r.Context().Err() != nil:
+		s.writeError(w, r, r.Context().Err())
+		return nil
+	case err != nil:
+		writeProblem(w, r, http.StatusBadRequest, "error.request.body_read")
+		return nil
+	case len(data) == 0:
+		writeProblem(w, r, http.StatusUnprocessableEntity, "error.source.empty")
+		return nil
+	}
+	return data
+}
+
+func (s *Server) readPostedImage(w http.ResponseWriter, r *http.Request, q url.Values) []byte {
+	return s.readBinaryBody(w, r, q, min(s.cfg.MaxSourceBytes, media.MaxImageFileSize))
 }

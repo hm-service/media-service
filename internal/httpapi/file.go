@@ -22,24 +22,31 @@ func (s *Server) handleFileType(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, r, http.StatusBadRequest, "error.request.query_malformed")
 		return
 	}
-	source, err := sourceFromQuery(q)
-	if err != nil {
-		s.writeError(w, r, err)
-		return
+	var head []byte
+	var source string
+	if r.Method == http.MethodPost {
+		head = s.readBinaryBody(w, r, q, media.SniffLength)
+		if head == nil {
+			return
+		}
+	} else {
+		source, err = sourceFromQuery(q)
+		if err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), s.cfg.RequestTimeout)
+		defer cancel()
+		head, err = s.fetcher.ReadPrefix(ctx, source, media.SniffLength)
+		if err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+		if err := ctx.Err(); err != nil {
+			s.writeError(w, r, err)
+			return
+		}
 	}
-
-	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.RequestTimeout)
-	defer cancel()
-	head, err := s.fetcher.ReadPrefix(ctx, source, media.SniffLength)
-	if err != nil {
-		s.writeError(w, r, err)
-		return
-	}
-	if err := ctx.Err(); err != nil {
-		s.writeError(w, r, err)
-		return
-	}
-
 	contentType := media.Sniff(head)
 	if contentType == "" {
 		if fileName, ok := singleQuery(q, "fileName"); ok {
@@ -49,7 +56,11 @@ func (s *Server) handleFileType(w http.ResponseWriter, r *http.Request) {
 	if contentType == "" {
 		contentType = media.DefaultContentType
 	}
-	body, err := json.Marshal(map[string]string{"src": source, "contentType": contentType})
+	result := map[string]string{"contentType": contentType}
+	if source != "" {
+		result["src"] = source
+	}
+	body, err := json.Marshal(result)
 	if err != nil {
 		s.writeError(w, r, err)
 		return

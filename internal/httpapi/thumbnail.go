@@ -45,6 +45,27 @@ func (s *Server) handleThumbnail(w http.ResponseWriter, r *http.Request, render 
 			return
 		}
 	}
+	if r.Method == http.MethodPost {
+		data := s.readPostedImage(w, r, q)
+		if data == nil {
+			return
+		}
+		if media.ClassOf(media.Sniff(data)) != media.ClassImage {
+			s.writeError(w, r, media.ErrUnprocessable)
+			return
+		}
+		out, err := media.CreateThumbnail(data, width, height, quality)
+		if err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+		if err := r.Context().Err(); err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+		writeBinaryResponse(w, "image/webp", out)
+		return
+	}
 	_, path, ctx, cleanup, ok := s.downloadSource(w, r, q)
 	if !ok {
 		return

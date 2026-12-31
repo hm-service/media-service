@@ -1,11 +1,14 @@
 package httpapi
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"maps"
+	"strings"
+)
 
 //go:generate go run ../../cmd/functionsgen -out functions.json
 
-// functionInputSpec is one query or path parameter in the generated catalog.
-// x is the only path parameter; all other inputs are query parameters.
+// Inputs are query parameters except for x (path) and body (raw bytes).
 type functionInputSpec struct {
 	Type           string `json:"type"`
 	Required       bool   `json:"required"`
@@ -34,6 +37,7 @@ type functionsDocument struct {
 // functionsCatalog is the single source for the embedded functions.json. Run
 // go generate ./internal/httpapi after editing it.
 func functionsCatalog() functionsDocument {
+	fileName := functionInputSpec{Type: "string", DescriptionKey: "function.input.file_name.description"}
 	src := functionInputSpec{
 		Type: "string", Required: true, DescriptionKey: "function.input.src.description",
 	}
@@ -44,7 +48,7 @@ func functionsCatalog() functionsDocument {
 		Type: "string", Required: true, DescriptionKey: "function.input.x.description",
 	}
 
-	return functionsDocument{Functions: []functionSpec{
+	doc := functionsDocument{Functions: []functionSpec{
 		{
 			Name: "image.phash", DescriptionKey: "function.image.phash.description",
 			Method: "GET", Path: "/image/perceptual-hash",
@@ -125,12 +129,19 @@ func functionsCatalog() functionsDocument {
 			Name: "file.type", DescriptionKey: "function.file.type.description",
 			Method: "GET", Path: "/file/type",
 			Input: map[string]functionInputSpec{
-				"src": src,
-				"fileName": {
-					Type: "string", Required: false, DescriptionKey: "function.input.file_name.description",
-				},
+				"src":      src,
+				"fileName": fileName,
 			},
 			Output: functionOutputSpec{ContentType: "application/json", Fields: map[string]string{"src": "string", "contentType": "string"}},
+		},
+		{
+			Name: "file.type.prefix", DescriptionKey: "function.file.type.description",
+			Method: "POST", Path: "/file/type",
+			Input: map[string]functionInputSpec{
+				"body":     {Type: "binary", Required: true, DescriptionKey: "function.input.prefix.description"},
+				"fileName": fileName,
+			},
+			Output: functionOutputSpec{ContentType: "application/json", Fields: map[string]string{"contentType": "string"}},
 		},
 		{
 			Name: "file.sha256", DescriptionKey: "function.file.sha256.description",
@@ -151,6 +162,21 @@ func functionsCatalog() functionsDocument {
 			Output: functionOutputSpec{ContentType: "application/json", Fields: map[string]string{"src": "string", "md5": "string"}},
 		},
 	}}
+	// Derive binary image variants from the GET contract, including thumbnail options.
+	for _, fn := range doc.Functions {
+		if fn.Method != "GET" || !strings.HasPrefix(fn.Path, "/image/") {
+			continue
+		}
+		fn.Method = "POST"
+		fn.Name += ".body"
+		fn.Input = maps.Clone(fn.Input)
+		delete(fn.Input, "src")
+		fn.Input["body"] = functionInputSpec{Type: "binary", Required: true, DescriptionKey: "function.input.image.description"}
+		fn.Output.Fields = maps.Clone(fn.Output.Fields)
+		delete(fn.Output.Fields, "src")
+		doc.Functions = append(doc.Functions, fn)
+	}
+	return doc
 }
 
 func intPointer(v int) *int { return &v }

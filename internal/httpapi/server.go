@@ -3,6 +3,8 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -53,29 +55,51 @@ func New(cfg config.Config, logger *slog.Logger) (*Server, error) {
 	s.mux.HandleFunc("GET /livez", s.handleLive)
 	s.mux.HandleFunc("GET /readyz", s.handleReady)
 	s.mux.HandleFunc("GET /functions", s.handleFunctions)
-	s.mux.HandleFunc("GET /image/thumbnail", s.handleImageThumbnail)
+	s.binaryRoute("/image/thumbnail", s.handleImageThumbnail)
 	s.mux.HandleFunc("GET /video/thumbnail", s.handleVideoThumbnail)
-	s.mux.HandleFunc("GET /image/average-hash", s.handleAverageHash)
-	s.mux.HandleFunc("GET /image/perceptual-hash", s.handlePerceptualHash)
-	s.mux.HandleFunc("GET /image/difference-hash", s.handleDifferenceHash)
-	s.mux.HandleFunc("GET /image/exif", s.handleImageEXIF)
-	s.mux.HandleFunc("GET /image/dimensions", s.handleImageDimensions)
+	s.binaryRoute("/image/average-hash", s.handleAverageHash)
+	s.binaryRoute("/image/perceptual-hash", s.handlePerceptualHash)
+	s.binaryRoute("/image/difference-hash", s.handleDifferenceHash)
+	s.binaryRoute("/image/exif", s.handleImageEXIF)
+	s.binaryRoute("/image/dimensions", s.handleImageDimensions)
 	s.mux.HandleFunc("GET /video/dimensions", s.handleVideoDimensions)
 	s.mux.HandleFunc("GET /video/duration", s.handleVideoDuration)
 	s.mux.HandleFunc("GET /video/framerate", s.handleVideoFrameRate)
 	s.mux.HandleFunc("GET /video/frames/{x}", s.handleVideoFrame)
 	s.mux.HandleFunc("GET /video/poster", s.handleVideoPoster)
-	s.mux.HandleFunc("GET /file/type", s.handleFileType)
+	s.binaryRoute("/file/type", s.handleFileType)
 	s.mux.HandleFunc("GET /file/sha256", s.handleFileSHA256)
 	s.mux.HandleFunc("GET /file/sha512", s.handleFileSHA512)
 	s.mux.HandleFunc("GET /file/md5", s.handleFileMD5)
 	return s, nil
 }
 
+func (s *Server) binaryRoute(path string, handler http.HandlerFunc) {
+	s.mux.HandleFunc("GET "+path, handler)
+	s.mux.HandleFunc("POST "+path, func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), s.cfg.RequestTimeout)
+		defer cancel()
+		// Context cancellation alone cannot interrupt a blocked request-body read.
+		// Preserve a shorter server-wide read timeout when one is configured.
+		server, _ := ctx.Value(http.ServerContextKey).(*http.Server)
+		if server == nil || server.ReadTimeout <= 0 || s.cfg.RequestTimeout < server.ReadTimeout {
+			deadline, _ := ctx.Deadline()
+			err := http.NewResponseController(w).SetReadDeadline(deadline)
+			if err != nil && !errors.Is(err, http.ErrNotSupported) {
+				s.writeError(w, r, err)
+				return
+			}
+		}
+		handler(w, r.WithContext(ctx))
+	})
+}
+
 type statusRecorder struct {
 	http.ResponseWriter
 	status int
 }
+
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 func (r *statusRecorder) WriteHeader(status int) {
 	if r.status == 0 {

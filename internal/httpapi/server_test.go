@@ -304,7 +304,7 @@ func TestGenerateRejectsUnsupportedMedia(t *testing.T) {
 func TestGenerateRejectsWrongMethod(t *testing.T) {
 	s := newTestServer(t, []string{"https://trusted.example"}, "", "")
 	rec := httptest.NewRecorder()
-	s.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/image/thumbnail", nil))
+	s.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/image/thumbnail", nil))
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("status = %d, want 405", rec.Code)
 	}
@@ -488,9 +488,9 @@ func TestHashEndpointsRejectInvalidSourceQuery(t *testing.T) {
 			assertProblem(t, rec, http.StatusBadRequest)
 		}
 		rec := httptest.NewRecorder()
-		s.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, nil))
+		s.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, path, nil))
 		if rec.Code != http.StatusMethodNotAllowed {
-			t.Fatalf("%s POST status = %d, want 405", path, rec.Code)
+			t.Fatalf("%s PUT status = %d, want 405", path, rec.Code)
 		}
 	}
 }
@@ -573,16 +573,39 @@ func TestFunctionsEndpointServesEmbeddedCatalog(t *testing.T) {
 		"/file/sha512":           {"file.sha512", "application/json", []string{"src", "sha512"}},
 		"/file/md5":              {"file.md5", "application/json", []string{"src", "md5"}},
 	}
-	if len(doc.Functions) != len(expected) {
-		t.Fatalf("function count = %d, want %d", len(doc.Functions), len(expected))
+	if len(doc.Functions) != len(expected)+7 {
+		t.Fatalf("function count = %d, want %d", len(doc.Functions), len(expected)+7)
 	}
+	seen := make(map[string]bool)
 	for _, fn := range doc.Functions {
+		key := fn.Method + " " + fn.Path
+		if seen[key] {
+			t.Errorf("duplicate %s", key)
+		}
+		seen[key] = true
+		if fn.Method == "POST" && fn.Path == "/file/type" {
+			body := fn.Input["body"]
+			if fn.Name != "file.type.prefix" || len(fn.Input) != 2 || body.Type != "binary" || !body.Required || body.Description == "" || fn.Input["fileName"].Type != "string" || len(fn.Output.Fields) != 1 || fn.Output.Fields["contentType"] != "string" {
+				t.Errorf("invalid POST catalog entry: %+v", fn)
+			}
+			continue
+		}
 		want, ok := expected[fn.Path]
 		if !ok {
 			t.Errorf("unexpected function path %q", fn.Path)
 			continue
 		}
-		if fn.Name != want.name || fn.Method != http.MethodGet || fn.Description == "" {
+		input, kind := "src", "string"
+		if fn.Method == "POST" && strings.HasPrefix(fn.Path, "/image/") {
+			want.name += ".body"
+			input, kind = "body", "binary"
+			if len(want.fields) > 0 {
+				want.fields = want.fields[1:]
+			}
+		} else if fn.Method != http.MethodGet {
+			t.Errorf("unexpected method %s", key)
+		}
+		if fn.Name != want.name || fn.Description == "" {
 			t.Errorf("function %s = name %q method %q description %q", fn.Path, fn.Name, fn.Method, fn.Description)
 		}
 		if fn.Output.ContentType != want.contentType {
@@ -597,9 +620,9 @@ func TestFunctionsEndpointServesEmbeddedCatalog(t *testing.T) {
 			}
 		}
 
-		src, ok := fn.Input["src"]
-		if !ok || src.Type != "string" || !src.Required || src.Description == "" {
-			t.Errorf("function %s src input = %+v, want required string with description", fn.Path, src)
+		src, ok := fn.Input[input]
+		if !ok || src.Type != kind || !src.Required || src.Description == "" {
+			t.Errorf("%s input = %+v, want required %s with description", key, src, kind)
 		}
 		switch fn.Path {
 		case "/image/thumbnail", "/video/thumbnail":
@@ -640,6 +663,9 @@ func TestFunctionsEndpointServesEmbeddedCatalog(t *testing.T) {
 	}
 
 	for _, fn := range doc.Functions {
+		if fn.Method != http.MethodGet {
+			continue
+		}
 		path := strings.ReplaceAll(fn.Path, "{x}", "0s")
 		rec := httptest.NewRecorder()
 		s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
@@ -772,13 +798,64 @@ func TestFunctionsDescriptionsUseAcceptLanguage(t *testing.T) {
 		"/file/sha512":           "计算文件的 SHA-512 摘要。",
 		"/file/md5":              "计算文件的 MD5 摘要。",
 	}
-	if len(doc.Functions) != len(want) {
-		t.Fatalf("function count = %d, want %d", len(doc.Functions), len(want))
+	if len(doc.Functions) != len(want)+7 {
+		t.Fatalf("function count = %d, want %d", len(doc.Functions), len(want)+7)
 	}
 	for _, fn := range doc.Functions {
 		if fn.Description != want[fn.Path] {
 			t.Errorf("%s description = %q, want %q", fn.Path, fn.Description, want[fn.Path])
 		}
+	}
+}
+
+func TestFileTypePost(t *testing.T) {
+	s := newTestServer(t, []string{"https://trusted.example"}, "", "")
+	png := makePNG(t, 2, 2)
+	for _, tc := range []struct {
+		name, query string
+		body        []byte
+		unknown     bool
+		status      int
+		typ         string
+	}{
+		{"png", "?fileName=wrong.txt", png, false, 200, "image/png"},
+		{"single-byte", "", []byte("x"), false, 200, "application/octet-stream"},
+		{"extension", "?fileName=note.txt", []byte("abc"), true, 200, "text/plain"},
+		{"exact", "", make([]byte, 512), false, 200, "application/octet-stream"},
+		{"exact-stream", "", make([]byte, 512), true, 200, "application/octet-stream"},
+		{"oversize", "", make([]byte, 513), false, 413, ""},
+		{"oversize-stream", "", make([]byte, 4096), true, 413, ""},
+		{"empty", "?fileName=pic.png", nil, false, 422, ""},
+		{"mixed", "?src=ignored", png, false, 400, ""},
+		{"invalid-query", "?fileName=%XX", png, false, 400, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reader := bytes.NewReader(tc.body)
+			req := httptest.NewRequest(http.MethodPost, "/file/type"+tc.query, reader)
+			req.Header.Set("Content-Type", "application/octet-stream")
+			if tc.unknown {
+				req.ContentLength = -1
+			}
+			w := httptest.NewRecorder()
+			s.ServeHTTP(w, req)
+			if tc.status != 200 {
+				assertProblem(t, w, tc.status)
+				if tc.status == 413 {
+					expectedRead := 0
+					if tc.unknown {
+						expectedRead = 513
+					}
+					if got := len(tc.body) - reader.Len(); got != expectedRead {
+						t.Errorf("read %d bytes, want %d", got, expectedRead)
+					}
+				}
+				return
+			}
+			body := decodeJSONBody[map[string]string](t, w)
+			if w.Code != 200 || len(body) != 1 || body["contentType"] != tc.typ {
+				t.Fatalf("status %d body %v", w.Code, body)
+			}
+		})
 	}
 }
 
@@ -863,7 +940,7 @@ func TestRoutingErrorsUseProblemJSON(t *testing.T) {
 		title              string
 	}{
 		{"unknown path", http.MethodGet, "/does-not-exist", http.StatusNotFound, "未找到"},
-		{"wrong method", http.MethodPost, "/image/thumbnail", http.StatusMethodNotAllowed, "方法不允许"},
+		{"wrong method", http.MethodPut, "/image/thumbnail", http.StatusMethodNotAllowed, "方法不允许"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

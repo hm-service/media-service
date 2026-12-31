@@ -283,6 +283,30 @@
       }
     },
     {
+      "name": "file.type.prefix",
+      "descriptionKey": "function.file.type.description",
+      "method": "POST",
+      "path": "/file/type",
+      "input": {
+        "body": {
+          "type": "binary",
+          "required": true,
+          "descriptionKey": "function.input.prefix.description"
+        },
+        "fileName": {
+          "type": "string",
+          "required": false,
+          "descriptionKey": "function.input.file_name.description"
+        }
+      },
+      "output": {
+        "contentType": "application/json",
+        "fields": {
+          "contentType": "string"
+        }
+      }
+    },
+    {
       "name": "file.sha256",
       "descriptionKey": "function.file.sha256.description",
       "method": "GET",
@@ -339,6 +363,131 @@
         "fields": {
           "md5": "string",
           "src": "string"
+        }
+      }
+    },
+    {
+      "name": "image.phash.body",
+      "descriptionKey": "function.image.phash.description",
+      "method": "POST",
+      "path": "/image/perceptual-hash",
+      "input": {
+        "body": {
+          "type": "binary",
+          "required": true,
+          "descriptionKey": "function.input.image.description"
+        }
+      },
+      "output": {
+        "contentType": "application/json",
+        "fields": {
+          "perceptualHash": "string"
+        }
+      }
+    },
+    {
+      "name": "image.ahash.body",
+      "descriptionKey": "function.image.ahash.description",
+      "method": "POST",
+      "path": "/image/average-hash",
+      "input": {
+        "body": {
+          "type": "binary",
+          "required": true,
+          "descriptionKey": "function.input.image.description"
+        }
+      },
+      "output": {
+        "contentType": "application/json",
+        "fields": {
+          "averageHash": "string"
+        }
+      }
+    },
+    {
+      "name": "image.dhash.body",
+      "descriptionKey": "function.image.dhash.description",
+      "method": "POST",
+      "path": "/image/difference-hash",
+      "input": {
+        "body": {
+          "type": "binary",
+          "required": true,
+          "descriptionKey": "function.input.image.description"
+        }
+      },
+      "output": {
+        "contentType": "application/json",
+        "fields": {
+          "differenceHash": "string"
+        }
+      }
+    },
+    {
+      "name": "image.thumbnail.body",
+      "descriptionKey": "function.image.thumbnail.description",
+      "method": "POST",
+      "path": "/image/thumbnail",
+      "input": {
+        "body": {
+          "type": "binary",
+          "required": true,
+          "descriptionKey": "function.input.image.description"
+        },
+        "height": {
+          "type": "integer",
+          "required": true
+        },
+        "quality": {
+          "type": "integer",
+          "required": false,
+          "default": 80
+        },
+        "width": {
+          "type": "integer",
+          "required": true
+        }
+      },
+      "output": {
+        "contentType": "image/webp"
+      }
+    },
+    {
+      "name": "image.exif.body",
+      "descriptionKey": "function.image.exif.description",
+      "method": "POST",
+      "path": "/image/exif",
+      "input": {
+        "body": {
+          "type": "binary",
+          "required": true,
+          "descriptionKey": "function.input.image.description"
+        }
+      },
+      "output": {
+        "contentType": "application/json",
+        "fields": {
+          "exif": "object"
+        }
+      }
+    },
+    {
+      "name": "image.dimensions.body",
+      "descriptionKey": "function.image.dimensions.description",
+      "method": "POST",
+      "path": "/image/dimensions",
+      "input": {
+        "body": {
+          "type": "binary",
+          "required": true,
+          "descriptionKey": "function.input.image.description"
+        }
+      },
+      "output": {
+        "contentType": "application/json",
+        "fields": {
+          "height": "integer",
+          "width": "integer"
         }
       }
     }
