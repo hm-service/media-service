@@ -1,0 +1,28 @@
+[Unit]
+Description=%p application
+After=network-online.target
+
+[Container]
+Image=ghcr.io/hm-service/%N:latest
+ContainerName=%N
+Network=podman
+PublishPort=18200:8080
+LogDriver=journald
+NoNewPrivileges=true
+ReadOnly=true
+DropCapability=ALL
+# 图片解码与 ffmpeg 子进程需要高于模板默认的内存余量
+Memory=1G
+# ~/.env.media-service 提供 ALLOWED_ORIGINS（需放行 S3_INTERNAL_ENDPOINT 的来源）等变量
+EnvironmentFile=%h/.env.%N
+# 源文件默认暂存在系统临时目录；使用磁盘卷而不是内存型 tmpfs
+Volume=%N-tmp:/tmp
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=900
+TimeoutStopSec=90
+
+[Install]
+WantedBy=default.target
