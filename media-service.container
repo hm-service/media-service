@@ -14,7 +14,7 @@ DropCapability=ALL
 Memory=2G
 Environment=HOST=0.0.0.0
 Environment=PORT=8080
-Environment=ALLOWED_ORIGINS=https://s3.example.com
+Environment=ALLOWED_ORIGINS=https://s3.example.com,http://s3.internal
 Volume=%N-tmp:/tmp
 
 [Service]
