@@ -1,7 +1,6 @@
 [Unit]
 Description=%p application
 After=network-online.target
-Wants=network-online.target
 
 [Container]
 Image=ghcr.io/hm-service/%N:latest
