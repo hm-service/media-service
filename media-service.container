@@ -13,8 +13,10 @@ ReadOnly=true
 DropCapability=ALL
 # 图片解码与 ffmpeg 子进程需要高于模板默认的内存余量
 Memory=1G
-# ~/.env.media-service 提供 ALLOWED_ORIGINS（需放行 S3_INTERNAL_ENDPOINT 的来源）等变量
-EnvironmentFile=%h/.env.%N
+# ALLOWED_ORIGINS 需放行 S3_INTERNAL_ENDPOINT 的来源
+Environment=HOST=0.0.0.0
+Environment=PORT=8080
+Environment=ALLOWED_ORIGINS=http://host.containers.internal:8333
 # 源文件默认暂存在系统临时目录；使用磁盘卷而不是内存型 tmpfs
 Volume=%N-tmp:/tmp
 
